@@ -62,22 +62,37 @@ const sv = (tag, attrs, ...kids) => {
 };
 const clear = (e) => { while (e.firstChild) e.removeChild(e.firstChild); return e; };
 
-const fmtN = (n) => (n == null ? '–' : n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n)));
-const fmtMs = (ms) => { if (ms == null) return '–'; if (ms < 1000) return Math.round(ms) + ' ms'; const s = ms / 1000; if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + ' s'; const m = Math.floor(s / 60); if (m < 60) return m + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's'; return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad2 = (n) => String(n).padStart(2, '0');
+const fmtHm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const fmtClock = (d) => `${fmtHm(d)}:${pad2(d.getSeconds())}`;
+const fmtN = (n) => (n == null ? '–' : n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'K' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(Math.round(n)));
+const fmtMs = (ms) => { if (ms == null) return '–'; if (ms < 1000) return Math.round(ms) + 'ms'; const s = ms / 1000; if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + 's'; const m = Math.floor(s / 60); if (m < 60) return m + 'm ' + pad2(Math.round(s % 60)) + 's'; return Math.floor(m / 60) + 'h ' + pad2(m % 60) + 'm'; };
 const fmtPct = (x) => (x == null ? '–' : (x * 100).toFixed(x === 1 || x === 0 ? 0 : 1) + '%');
 const fmtCost = (c) => (c == null ? '–' : '$' + (c < 1 ? c.toFixed(4) : c.toFixed(2)));
-const fmtTime = (t) => { const d = new Date(t), now = new Date(); const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + hm; };
+const fmtDateTime = (t) => {
+  const d = new Date(t), now = new Date();
+  const dayStart = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((dayStart(d) - dayStart(now)) / 86400000);
+  const hm = fmtHm(d);
+  if (diffDays === 0) return `Today ${hm}`;
+  if (diffDays === -1) return `Yesterday ${hm}`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
+};
+const fmtChartAxis = (t, sinceMs) => {
+  const d = new Date(t);
+  if (sinceMs <= 86400000) return sinceMs <= 3600000 ? fmtHm(d) : `${pad2(d.getHours())}:00`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+};
 const ago = (ms) => (ms == null ? '' : ms < 2000 ? 'just now' : fmtMs(ms) + ' ago');
-const AC = { claude: 'var(--c-claude)', codex: 'var(--c-codex)', opencode: 'var(--c-opencode)', agy: 'var(--c-agy)', pi: 'var(--c-pi)', ollama: 'var(--c-ollama)', gemini: 'var(--c-gemini)' };
-const hue = (n) => { let x = 0; for (const c of n) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 60% 52%)`; };
-const color = (a) => AC[a] || hue(String(a));
-const agentTag = (a, label) => h('span', { class: 'agent-tag', style: { '--ac': color(a) }, text: label || a });
-const statusLabel = { finished: 'succeeded', error: 'failed', timeout: 'timed out', lost: 'lost', active: 'running', idle: 'quiet', cancelled: 'cancelled' };
+
+const agentTag = (a, label) => h('span', { class: 'hl-name' }, h('span', { class: 'agent-dot' }), String(label || a));
+const statusLabel = { finished: 'ok', error: 'failed', timeout: 'timed out', lost: 'lost', active: 'running', idle: 'running · quiet', cancelled: 'cancelled' };
 const badge = (s) => h('span', { class: `badge s-${s}`, text: statusLabel[s] || s });
 const isFailed = (r) => r.status === 'error' || r.status === 'timeout' || r.status === 'lost';
 const shortErr = (r) => {
   if (r.timedOut || r.status === 'timeout' || (r.elapsedMs >= 295000 && isFailed(r))) return `timeout (${fmtMs(r.elapsedMs)})`;
-  if (r.status === 'lost') return 'lost (process exited)';
+  if (r.status === 'lost') return 'process exited';
   if (!r.error) return '';
   const e = String(r.error);
   if (/model.{0,30}not found|unknown model|no such model/i.test(e)) return 'model not found';
@@ -85,7 +100,7 @@ const shortErr = (r) => {
   if (/not (logged|signed) in|unauthori/i.test(e)) return 'not logged in';
   if (/connection refused|cannot reach/i.test(e)) return 'cannot connect';
   const clean = e.replace(/^[A-Z_]+:\s*/, '').replace(/\s+/g, ' ').trim();
-  return clean.length > 28 ? clean.slice(0, 26) + '…' : clean;
+  return clean.length > 26 ? clean.slice(0, 24) + '…' : clean;
 };
 const runTokens = (r) => (r.usage ? (r.usage.input || 0) + (r.usage.output || 0) : null);
 
@@ -93,7 +108,7 @@ function kpi(label, value, sub, cls, valCls) {
   return h('div', { class: `kpi ${cls || ''}`.trim() },
     h('div', { class: 'l', text: label }),
     h('div', { class: `v ${valCls || ''}`.trim(), text: value }),
-    h('div', { class: 's', text: sub || '' }));
+    sub ? h('div', { class: 's', text: sub }) : null);
 }
 
 function render() {
@@ -111,52 +126,47 @@ function render() {
 
   const live = runs.filter((r) => r.status === 'active' || r.status === 'idle');
   const liveAgents = [...new Set(live.map((r) => r.agent))];
-  const liveByAgent = {};
-  for (const r of live) liveByAgent[r.agent] = (liveByAgent[r.agent] || 0) + 1;
-  const activeBreakdown = liveAgents.length
-    ? Object.entries(liveByAgent).map(([a, n]) => `${a} (${n})`).join(' · ')
-    : 'all idle';
 
   const b = $('#banner');
   if (d.global.advice?.length) { b.hidden = false; b.textContent = d.global.advice.join(' · '); } else b.hidden = true;
 
   const k = clear($('#kpis'));
   if (!T) {
-    k.append(kpi('Runs', '0', 'no runs for this agent in the window', 'kpi-empty'));
+    k.append(kpi('Runs', '0', 'No runs in this window', 'kpi-empty'));
   } else {
     const tokens = T.tokensIn + T.tokensOut;
-    const srCls = T.successRate == null ? '' : T.successRate >= 0.9 ? 'ok' : T.successRate < 0.6 ? 'bad' : '';
+    const srCls = T.successRate == null ? '' : T.successRate < 0.6 ? 'bad' : '';
     k.append(
-      kpi('Active agents', String(liveAgents.length), activeBreakdown, liveAgents.length ? 'lead accent' : 'lead'),
-      kpi('Running now', String(T.running), T.running ? `${T.running} in flight` : 'idle', T.running ? 'lead accent' : 'lead'),
+      kpi('Running now', String(T.running), T.running ? `${liveAgents.length} agent${liveAgents.length === 1 ? '' : 's'}` : 'Idle', '', T.running ? 'ok' : ''),
       kpi('Runs', fmtN(T.runs), `${T.finished} ok · ${T.failed} failed${T.cancelled ? ' · ' + T.cancelled + ' cancelled' : ''}`),
-      kpi('Success rate', fmtPct(T.successRate), T.successRate == null ? 'no finished runs' : 'of finished runs', '', srCls),
+      kpi('Success rate', fmtPct(T.successRate), T.successRate == null ? 'No finished runs' : 'Of finished runs', '', srCls),
       kpi('Tokens', fmtN(tokens), `${fmtN(T.tokensIn)} in · ${fmtN(T.tokensOut)} out`),
-      kpi('Reported cost', fmtCost(T.cost), T.cost == null ? 'not reported' : 'reporting agents'),
-      kpi('Rescued', String(T.rescued), T.rateLimited ? `${T.rateLimited} rate-limited` : 'saved by fallback', '', T.rescued ? 'ok' : ''),
-      kpi('Median dur.', fmtMs(T.medianMs), T.p95Ms != null ? `p95 ${fmtMs(T.p95Ms)}` : ''),
-      kpi('Tool calls', fmtN(T.toolCalls), T.runs ? `${(T.toolCalls / T.runs).toFixed(1)} / run` : ''),
+      kpi('Median duration', fmtMs(T.medianMs), T.p95Ms != null ? `p95 ${fmtMs(T.p95Ms)}` : '–'),
+      kpi('Reported cost', fmtCost(T.cost), T.cost == null ? 'Not reported' : 'Reporting agents'),
+      kpi('Rescued', String(T.rescued), T.rateLimited ? `${T.rateLimited} rate-limited` : 'Saved by fallback'),
+      kpi('Tool calls', fmtN(T.toolCalls), T.runs ? `${(T.toolCalls / T.runs).toFixed(1)} per run` : '–')
     );
   }
 
   const lr = clear($('#live-runs'));
-  $('#live-count').textContent = live.length ? `${live.length} in flight across ${liveAgents.length} agent${liveAgents.length === 1 ? '' : 's'}` : '';
-  if (!live.length) lr.append(h('div', { class: 'empty', text: 'Nothing is running right now.' }));
+  $('#live-count').textContent = live.length ? `${live.length} active` : '';
+  if (!live.length) lr.append(h('div', { class: 'empty', text: 'Nothing running' }));
   for (const r of live) {
     const subCount = r.subagents?.length || 0;
-    lr.append(h('button', { class: 'run-card', type: 'button', onclick: () => openRun(r.id) },
+    const tip = `${r.toolCalls} tool call${r.toolCalls === 1 ? '' : 's'} · last event ${ago(r.lastEventAgoMs)} · ${r.origin}${r.cwd ? ' · ' + r.cwd : ''}`;
+    lr.append(h('button', { class: 'run-card', type: 'button', title: tip, onclick: () => openRun(r.id) },
       h('span', { class: `dot ${r.status}` }),
-      h('span', null, agentTag(r.agent), ' ', h('span', { class: 'muted', text: r.model || '' }), subCount ? [' ', h('span', { class: 'chip chip-accent', text: `${subCount} subagent${subCount === 1 ? '' : 's'}` })] : null),
-      h('span', { class: 't', 'data-start': r.startedAt, text: fmtMs(Date.now() - r.startedAt) }),
-      h('span', { class: 'sub', text: `${r.toolCalls} tool call${r.toolCalls === 1 ? '' : 's'} · last event ${ago(r.lastEventAgoMs)} · ${r.origin}${r.cwd ? ' · ' + r.cwd : ''}` })));
+      h('span', { class: 'rc-agent', text: r.agent }),
+      h('span', { class: 'rc-model', text: `${r.model || '–'}${subCount ? ` · ${subCount} subagent${subCount === 1 ? '' : 's'}` : ''}` }),
+      h('span', { class: 't', 'data-start': r.startedAt, text: fmtMs(Date.now() - r.startedAt) })));
   }
 
   renderTimeline(sum);
   renderAgents(sum, A);
   renderContext(d, A);
   renderRuns(runs);
-  renderList($('#tools'), sum.topTools.map((t) => [t.name, t.count]), 'No tool calls recorded.');
-  renderList($('#origins'), Object.entries(sum.byOrigin).sort((a, b) => b[1] - a[1]), 'No runs yet.', { cli: 'ab CLI', proxy: 'OpenAI/Anthropic proxy', 'bridge-sync': 'MCP bridge (ask_*)', bridge: 'MCP bridge (dispatch_*)', tracker: 'library' });
+  renderList($('#tools'), sum.topTools.map((t) => [t.name, t.count]), 'No tool calls recorded');
+  renderList($('#origins'), Object.entries(sum.byOrigin).sort((a, b) => b[1] - a[1]), 'No runs recorded', { cli: 'ab CLI', proxy: 'OpenAI/Anthropic proxy', 'bridge-sync': 'MCP bridge (ask)', bridge: 'MCP bridge (dispatch)', tracker: 'Library' });
 }
 
 // --- Subscription Quota ---
@@ -176,32 +186,16 @@ function fmtReset(resetAt) {
   const diff = resetAt - Date.now();
   if (diff <= 0) return 'resetting soon';
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'resets in < 1m';
-  if (mins < 60) return `resets in ${mins}m`;
+  if (mins < 1) return 'resets < 1m';
+  if (mins < 60) return `resets ${mins}m`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `resets in ${hrs}h ${mins % 60}m`;
+  if (hrs < 24) return `resets ${hrs}h ${mins % 60}m`;
   const days = Math.floor(hrs / 24);
-  return `resets in ${days}d ${hrs % 24}h`;
+  return `resets ${days}d ${hrs % 24}h`;
 }
 
-function renderQuotaMeter(winLabel, usedPct, resetAt, measured) {
-  if (!measured || usedPct == null) {
-    return h('div', { class: 'quota-meter' },
-      h('div', { class: 'quota-meter-top' },
-        h('span', { class: 'quota-win', text: winLabel }),
-        h('span', { class: 'quota-unmeasured', text: 'Not measured' })),
-      h('div', { class: 'quota-track' }));
-  }
-  const rem = Math.max(0, Math.min(100, Math.round(100 - usedPct)));
-  const cls = rem < 10 ? 'bad' : rem < 30 ? 'warn' : '';
-  const rs = fmtReset(resetAt);
-  return h('div', { class: 'quota-meter' },
-    h('div', { class: 'quota-meter-top' },
-      h('span', { class: 'quota-win', text: winLabel }),
-      h('span', { class: `quota-pct ${cls}`.trim(), text: `${rem}%` })),
-    h('div', { class: 'quota-track' },
-      h('div', { class: `quota-fill ${cls}`.trim(), style: { width: `${rem}%` } })),
-    rs ? h('div', { class: 'quota-reset', text: rs }) : null);
+function quotaCls(rem) {
+  return rem < 10 ? 'crit' : rem < 30 ? 'warn' : '';
 }
 
 function renderQuota() {
@@ -217,15 +211,37 @@ function renderQuota() {
   }
   const providers = state.quota?.providers || [];
   if (!providers.length) {
-    el.append(h('div', { class: 'empty', text: 'No providers reported.' }));
+    el.append(h('div', { class: 'empty', text: 'No providers reported' }));
     return;
   }
   for (const p of providers) {
     const name = PROVIDER_NAMES[p.agent] || p.agent;
+    const measured = p.measured && p.usedPercent != null;
+    if (!measured) {
+      el.append(h('div', { class: 'quota-row' },
+        h('div', { class: 'quota-provider', text: name }),
+        h('div', { class: 'quota-main' },
+          h('span', { class: 'quota-unmeasured', text: 'Not measured' })),
+        h('div', { class: 'quota-side' })));
+      continue;
+    }
+    const rem = Math.max(0, Math.min(100, Math.round(100 - p.usedPercent)));
+    const cls = quotaCls(rem);
+    const rs = fmtReset(p.resetAt);
+    const hasWeekly = p.secondaryPercent != null;
+    const wRem = hasWeekly ? Math.max(0, Math.min(100, Math.round(100 - p.secondaryPercent))) : null;
+    const wCls = wRem != null ? quotaCls(wRem) : '';
     el.append(h('div', { class: 'quota-row' },
-      h('div', { class: 'quota-provider' }, agentTag(p.agent, name)),
-      renderQuotaMeter(fmtWindow(p.windowMinutes), p.usedPercent, p.resetAt, p.measured),
-      renderQuotaMeter('Weekly', p.secondaryPercent, p.secondaryResetAt, p.measured)));
+      h('div', { class: 'quota-provider', text: name }),
+      h('div', { class: 'quota-main' },
+        h('div', { class: 'quota-top' },
+          h('span', { class: 'quota-win', text: fmtWindow(p.windowMinutes) }),
+          h('span', { class: `quota-pct ${cls}`.trim(), text: `${rem}%` })),
+        h('div', { class: 'quota-track' },
+          h('div', { class: `quota-fill ${cls}`.trim(), style: { width: `${rem}%` } }))),
+      h('div', { class: 'quota-side' },
+        rs ? h('div', { text: rs }) : null,
+        hasWeekly ? h('div', null, 'weekly ', h('span', { class: `quota-side-pct ${wCls}`.trim(), text: `${wRem}%` })) : null)));
   }
 }
 
@@ -247,101 +263,195 @@ async function loadQuota() {
 
 function renderList(el, rows, empty, names = {}) {
   clear(el); if (!rows.length) return el.append(h('div', { class: 'empty', text: empty }));
-  const max = Math.max(...rows.map((r) => r[1]));
-  const box = h('div', { class: 'bars' });
-  for (const [n, c] of rows) box.append(h('div', { class: 'bar-row' }, h('span', { class: 'name', title: n, text: names[n] || n }), h('div', { class: 'track' }, h('div', { class: 'fill', style: { width: `${(c / max) * 100}%` } })), h('span', { class: 'val', text: fmtN(c) })));
+  const max = Math.max(1, ...rows.map((r) => r[1]));
+  const box = h('div', { class: 'hairline-list' });
+  for (const [n, c] of rows) {
+    box.append(h('div', { class: 'bd-row' },
+      h('span', { class: 'hl-name', title: n, text: names[n] || n }),
+      h('div', { class: 'ag-track' }, h('div', { class: 'ag-fill', style: { width: `${(c / max) * 100}%` } })),
+      h('span', { class: 'bd-val', text: fmtN(c) })));
+  }
   el.append(box);
 }
 
 function renderAgents(sum, A) {
   const el = clear($('#agents')), rows = Object.entries(sum.byAgent).filter(([a]) => !A || a === A);
   if (!rows.length) return el.append(h('div', { class: 'empty' }, 'No runs yet. Try ', h('code', { text: 'ab ask claude "hello"' })));
-  const max = Math.max(1, ...rows.map(([, v]) => v.tokensIn + v.tokensOut));
+  const totalTk = Math.max(1, rows.reduce((acc, [, v]) => acc + v.tokensIn + v.tokensOut, 0));
+  const list = h('div', { class: 'hairline-list' });
   for (const [a, v] of rows.sort((x, y) => y[1].tokensIn + y[1].tokensOut - (x[1].tokensIn + x[1].tokensOut))) {
     const tk = v.tokensIn + v.tokensOut;
-    el.append(h('div', { class: 'agent-row' },
-      h('div', { class: 'bar-row' }, agentTag(a), h('div', { class: 'track' }, h('div', { class: 'fill', style: { '--ac': color(a), width: `${(tk / max) * 100}%` } })), h('span', { class: 'val', text: fmtN(tk) + ' tok' })),
-      h('div', { class: 'meta' }, ...[`${v.runs} run${v.runs === 1 ? '' : 's'}`, `success ${fmtPct(v.successRate)}`, `median ${fmtMs(v.medianMs)}`, `${v.toolCalls} tools`, v.cost != null ? `cost ${fmtCost(v.cost)}` : null, v.rescued ? `${v.rescued} rescued` : null, v.rateLimited ? `${v.rateLimited} rate-limited` : null].filter(Boolean).map((t) => h('span', { text: t })))));
+    const meta = [
+      `${v.runs} run${v.runs === 1 ? '' : 's'}`,
+      `success ${fmtPct(v.successRate)}`,
+      `median ${fmtMs(v.medianMs)}`,
+      `${v.toolCalls} tools`,
+      v.cost != null ? `cost ${fmtCost(v.cost)}` : null,
+      v.rescued ? `${v.rescued} rescued` : null,
+      v.rateLimited ? `${v.rateLimited} rate-limited` : null,
+    ].filter(Boolean).join(' · ');
+    list.append(h('div', { class: 'ag-row', title: meta },
+      agentTag(a),
+      h('div', { class: 'ag-track' }, h('div', { class: 'ag-fill', style: { width: `${Math.max(2, (tk / totalTk) * 100)}%` } })),
+      h('span', { class: 'ag-val', text: fmtN(tk) })));
   }
+  el.append(list);
 }
 
 function renderContext(d, A) {
-  const el = clear($('#context')), ss = d.sessions.filter((s) => s.pct != null && s.tokens > 0 && (!A || s.agent === A)).sort((a, b) => b.pct - a.pct).slice(0, 8);
-  if (!ss.length) return el.append(h('div', { class: 'empty', text: 'No sessions with a known context size yet.' }));
-  const box = h('div', { class: 'bars' });
+  const el = clear($('#context')), lg = clear($('#context-legend'));
+  const ss = d.sessions.filter((s) => s.pct != null && s.tokens > 0 && (!A || s.agent === A)).sort((a, b) => b.pct - a.pct).slice(0, 6);
+  if (!ss.length) return el.append(h('div', { class: 'empty', text: 'No sessions with a known context size' }));
+  const box = h('div', { class: 'ctx-list' });
   for (const s of ss) {
-    const cls = s.pct >= 0.9 ? 'bad' : s.pct >= 0.7 ? 'warn' : '';
-    box.append(h('div', { class: 'bar-row', title: `${s.agent} ${s.sessionId}` },
-      h('span', { class: 'name' }, agentTag(s.agent)),
-      h('div', { class: 'track' }, h('div', { class: `fill ${cls}`.trim(), style: { '--ac': color(s.agent), width: `${Math.max(1, Math.min(100, s.pct * 100))}%` } }), h('i', { class: 'mark', style: { left: '70%' } }), h('i', { class: 'mark', style: { left: '90%' } })),
-      h('span', { class: 'val' }, `${fmtN(s.tokens)} / ${fmtN(s.window)} `, s.exact ? null : h('span', { class: 'est', text: 'est.' }), ` ${fmtPct(s.pct)}`)));
+    const cls = s.pct >= 0.7 ? 'warn' : '';
+    const sid = s.sessionId ? s.sessionId.slice(0, 6) : '';
+    box.append(h('div', { class: 'ctx-row', title: `${s.agent}${s.model ? ' · ' + s.model : ''}${sid ? ' · ' + sid : ''} (${fmtN(s.tokens)} / ${fmtN(s.window)}${s.exact ? '' : ' est'})` },
+      h('div', { class: 'ctx-head' },
+        h('span', { class: 'ctx-agent' },
+          h('span', { class: 'agent-dot' }),
+          s.agent,
+          sid ? h('span', { class: 'ctx-sid', text: sid }) : null),
+        h('div', { class: 'ctx-meta' },
+          h('span', { class: 'ctx-sub' }, `${fmtN(s.tokens)}/${fmtN(s.window)}`, s.exact ? null : [' ', h('span', { class: 'est', text: 'est' })]),
+          h('span', { class: `ctx-pct ${cls}`.trim(), text: fmtPct(s.pct) }))),
+      h('div', { class: 'track' },
+        h('div', { class: `fill ${cls}`.trim(), style: { width: `${Math.max(1, Math.min(100, s.pct * 100))}%` } }),
+        h('i', { class: 'mark', style: { left: '70%' } }),
+        h('i', { class: 'mark', style: { left: '90%' } }))));
   }
-  el.append(box, h('div', { class: 'muted context-note', text: 'Marks at 70% (compact soon) and 90%.' }));
+  el.append(box);
+  lg.className = 'legend ctx-legend';
+  lg.append(
+    h('span', null, h('i', { class: 'legend-tick' }), '70% compact'),
+    h('span', null, h('i', { class: 'legend-tick' }), '90% critical'));
+}
+
+function topBarPath(x, y, w, hVal, r) {
+  const rad = Math.min(r, w / 2, hVal);
+  return `M${x},${y + hVal} V${y + rad} Q${x},${y} ${x + rad},${y} H${x + w - rad} Q${x + w},${y} ${x + w},${y + rad} V${y + hVal} Z`;
 }
 
 function renderTimeline(sum) {
-  const el = clear($('#timeline')), tl = sum.timeline, W = 600, H = 210, P = { l: 34, r: 6, t: 8, b: 22 }, iw = W - P.l - P.r, ih = H - P.t - P.b;
+  const el = clear($('#timeline')), tl = sum.timeline, W = 900, H = 220, P = { l: 42, r: 8, t: 10, b: 26 }, iw = W - P.l - P.r, ih = H - P.t - P.b;
   const tokens = state.metric === 'tokens';
   const val = (b) => (tokens ? [b.tokens, 0] : [b.ok, b.failed]);
-  const max0 = Math.max(1, ...tl.map((b) => val(b)[0] + val(b)[1]));
-  const max = tokens ? max0 : Math.ceil(max0 / 3) * 3;
+  const totals = tl.map((b) => val(b)[0] + val(b)[1]);
+  const max0 = Math.max(1, ...totals);
+  const max = tokens ? max0 : Math.ceil(max0);
+  const peakIdx = totals.indexOf(Math.max(...totals));
+
   const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': tokens ? 'Tokens over time' : 'Runs over time' });
-  for (let i = 0; i <= 3; i++) {
-    const y = P.t + ih - (ih * i) / 3;
+  const defs = sv('defs');
+  const pat = sv('pattern', { id: 'fail-hatch', width: '6', height: '6', patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+  pat.append(sv('rect', { width: '6', height: '6', fill: 'var(--bad)', 'fill-opacity': '0.18' }));
+  pat.append(sv('line', { x1: '0', y1: '0', x2: '0', y2: '6', stroke: 'var(--bad)', 'stroke-width': '1.5' }));
+  defs.append(pat);
+  svg.append(defs);
+
+  const tip = h('div', { class: 'chart-tip', hidden: true });
+  [0, 1].forEach((i) => {
+    const y = P.t + ih - ih * i;
     svg.append(sv('line', { class: 'grid', x1: P.l, x2: W - P.r, y1: y, y2: y }));
-    const t = sv('text', { class: 'ax', x: P.l - 6, y: y + 3, 'text-anchor': 'end' });
-    t.textContent = fmtN((max * i) / 3);
+    const t = sv('text', { class: 'ax', x: P.l - 8, y: y + 4, 'text-anchor': 'end' });
+    t.textContent = i === 0 ? '0' : (tokens ? fmtN(max) : String(max));
     svg.append(t);
-  }
-  const bw = iw / tl.length;
+  });
+
+  const bw = iw / Math.max(1, tl.length);
   tl.forEach((b, i) => {
-    const [a, f] = val(b), x = P.l + i * bw + 1.5, w = Math.max(1, bw - 3), ha = (a / max) * ih, hf = (f / max) * ih;
-    const title = sv('title'); title.textContent = `${fmtTime(b.t)} · ${tokens ? fmtN(b.tokens) + ' tokens' : `${b.ok} ok, ${b.failed} failed`}`;
-    const g = sv('g'); g.append(title);
-    if (a) g.append(sv('rect', { x, y: P.t + ih - ha - hf, width: w, height: ha, rx: 2, fill: tokens ? 'var(--accent)' : 'var(--ok)' }));
-    if (f) g.append(sv('rect', { x, y: P.t + ih - hf, width: w, height: hf, rx: 2, fill: 'var(--bad)' }));
+    const [a, f] = val(b), x = P.l + i * bw + 2, w = Math.max(2, bw - 4), ha = (a / max) * ih, hf = (f / max) * ih;
+    const isPeak = i === peakIdx && (a + f) > 0;
+    const tipText = `${fmtDateTime(b.t)} · ${tokens ? fmtN(b.tokens) + ' tokens' : `${b.ok} runs · ${b.failed} failed`}`;
+    const g = sv('g', { class: 'bar-hit' });
+    g.append(sv('rect', { x, y: P.t, width: w, height: ih, fill: 'transparent' }));
+    if (a + f > 0) {
+      const totalH = ha + hf;
+      const topY = P.t + ih - totalH;
+      g.append(sv('path', { d: topBarPath(x, topY, w, totalH, 2), fill: isPeak ? 'var(--accent)' : 'var(--ink-bar)' }));
+    }
+    if (f > 0) {
+      const fy = P.t + ih - hf;
+      g.append(sv('rect', { x, y: fy, width: w, height: hf, fill: 'url(#fail-hatch)', stroke: 'var(--bad)', 'stroke-width': '1' }));
+    }
+    const showTip = () => {
+      const rect = el.getBoundingClientRect();
+      const px = ((x + w / 2) / W) * rect.width;
+      const py = (Math.max(P.t, P.t + ih - ha - hf) / H) * rect.height - 6;
+      tip.textContent = tipText;
+      tip.style.setProperty('left', `${Math.max(56, Math.min(rect.width - 56, px))}px`);
+      tip.style.setProperty('top', `${Math.max(24, py)}px`);
+      tip.hidden = false;
+    };
+    g.addEventListener('mouseenter', showTip);
+    g.addEventListener('mouseleave', () => { tip.hidden = true; });
     svg.append(g);
   });
-  [0, 0.5, 1].forEach((p) => {
-    const t = sv('text', { class: 'ax', x: P.l + p * (iw - 1), y: H - 5, 'text-anchor': p === 0 ? 'start' : p === 1 ? 'end' : 'middle' });
-    t.textContent = fmtTime(sum.since + p * (sum.now - sum.since));
+
+  const sinceMs = sum.now - sum.since;
+  [0, 0.25, 0.5, 0.75, 1].forEach((p) => {
+    const t = sv('text', { class: 'ax', x: P.l + p * (iw - 1), y: H - 6, 'text-anchor': p === 0 ? 'start' : p === 1 ? 'end' : 'middle' });
+    t.textContent = fmtChartAxis(sum.since + p * sinceMs, sinceMs);
     svg.append(t);
   });
-  el.append(svg);
+  el.append(svg, tip);
   const lg = clear($('#timeline-legend'));
   lg.append(...(tokens
-    ? [h('span', null, h('i', { class: 'legend-accent' }), 'tokens (in + out)')]
-    : [h('span', null, h('i', { class: 'legend-ok' }), 'succeeded'), h('span', null, h('i', { class: 'legend-bad' }), 'failed')]));
+    ? [h('span', null, h('i', { class: 'legend-ink' }), 'Tokens'), h('span', null, h('i', { class: 'legend-accent' }), 'Peak')]
+    : [h('span', null, h('i', { class: 'legend-ink' }), 'Runs'), h('span', null, h('i', { class: 'legend-accent' }), 'Peak'), h('span', null, h('i', { class: 'legend-fail' }), 'Failures')]));
 }
 
 function renderRuns(runs) {
+  const counts = {
+    '': runs.length,
+    active: runs.filter((r) => r.status === 'active' || r.status === 'idle').length,
+    ok: runs.filter((r) => r.status === 'finished').length,
+    failed: runs.filter((r) => isFailed(r)).length,
+    rescued: runs.filter((r) => !!r.fallback).length,
+  };
+  const labels = { '': 'All', active: 'Active', ok: 'Ok', failed: 'Failed', rescued: 'Rescued' };
+  document.querySelectorAll('#status-filter [data-status]').forEach((b) => {
+    const k = b.dataset.status;
+    b.textContent = `${labels[k]} ${counts[k]}`;
+  });
+
   const f = state.status;
-  const rows = runs.filter((r) => (
+  const filtered = runs.filter((r) => (
     f === 'active' ? (r.status === 'active' || r.status === 'idle') :
     f === 'ok' ? r.status === 'finished' :
     f === 'failed' ? isFailed(r) :
     f === 'rescued' ? !!r.fallback : true
-  )).slice(0, 150);
+  ));
+  const rows = filtered.slice(0, 150);
   const tb = clear($('#runs tbody'));
   const empty = $('#empty'); empty.hidden = rows.length > 0;
-  if (!rows.length) { clear(empty).append(runs.length ? 'No runs match this filter.' : h('div', null, 'No runs recorded in this window yet.', h('br'), 'Run something such as ', h('code', { text: 'ab ask claude "hello"' }), ' and it will show up here.')); }
+  const foot = $('#runs-foot');
+  if (rows.length > 0) {
+    foot.hidden = false;
+    foot.textContent = `Showing ${rows.length} of ${filtered.length} run${filtered.length === 1 ? '' : 's'}`;
+  } else {
+    foot.hidden = true;
+    clear(empty).append(runs.length ? 'No runs match this filter' : h('div', null, 'No runs recorded in this window yet. ', h('code', { text: 'ab ask claude "hello"' })));
+  }
   for (const r of rows) {
     const tk = runTokens(r);
-    const errText = isFailed(r) ? shortErr(r) : '';
-    const statusContent = [
-      badge(r.status),
-      errText ? h('span', { class: 'sub-err', title: r.error || errText, text: errText }) : null,
-    ].filter(Boolean);
+    const errText = isFailed(r) ? (r.error || shortErr(r)) : '';
+    const statusCell = h('td', errText ? { title: errText } : null, badge(r.status));
     const tr = h('tr', { tabindex: '0', onclick: () => openRun(r.id), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRun(r.id); } } },
-      h('td', { text: fmtTime(r.startedAt) }),
-      h('td', null, agentTag(r.agent), r.fallback ? [' ', h('span', { class: 'chip rescue', title: 'the primary hit a limit or failed; another agent answered', text: '→ ' + r.fallback.used })] : null),
+      h('td', { class: 'muted', text: fmtDateTime(r.startedAt) }),
+      h('td', null, r.agent, r.fallback ? h('span', { class: 'chip rescue', title: `Routed: primary hit a limit or failed; answered by ${r.fallback.used}`, text: '→ ' + r.fallback.used }) : null),
       h('td', { class: 'muted', title: r.model || '', text: r.model || '–' }),
-      h('td', null, h('span', { class: 'chip', text: r.origin })),
-      h('td', null, ...statusContent),
+      h('td', { class: 'muted', text: r.origin }),
+      statusCell,
       h('td', { class: 'num', text: fmtMs(r.elapsedMs) }),
       h('td', { class: 'num', text: tk == null ? '–' : fmtN(tk) }),
       h('td', { class: 'num', text: String(r.toolCalls) + (r.toolCallsPartial ? '+' : '') }));
     tb.append(tr);
+  }
+  if (rows.length > 0) {
+    const wrap = $('.runs-scroll');
+    const baseFoot = `Showing ${rows.length} of ${filtered.length} run${filtered.length === 1 ? '' : 's'}`;
+    foot.textContent = wrap && wrap.scrollHeight > wrap.clientHeight ? `${baseFoot} · scroll for more` : baseFoot;
   }
 }
 
@@ -356,7 +466,7 @@ async function openRun(id) {
     const dur = (r.endedAt || Date.now()) - r.startedAt;
     body.append(h('dl', { class: 'kv' },
       h('dt', { text: 'State' }), h('dd', null, badge(r.state === 'done' ? 'finished' : r.state === 'running' ? 'active' : r.state)),
-      h('dt', { text: 'Started' }), h('dd', { text: fmtTime(r.startedAt) }), h('dt', { text: 'Duration' }), h('dd', { text: fmtMs(dur) }),
+      h('dt', { text: 'Started' }), h('dd', { text: fmtDateTime(r.startedAt) }), h('dt', { text: 'Duration' }), h('dd', { text: fmtMs(dur) }),
       h('dt', { text: 'Source' }), h('dd', { text: r.origin || 'bridge' }), h('dt', { text: 'Directory' }), h('dd', { class: 'mono', text: r.cwd || '–' }),
       h('dt', { text: 'Session' }), h('dd', { class: 'mono', text: r.sessionId || '–' }),
       h('dt', { text: 'Tokens' }), h('dd', { text: r.usage ? `${fmtN(r.usage.input)} in · ${fmtN(r.usage.output)} out` : '–' }),
@@ -370,11 +480,9 @@ async function openRun(id) {
     if (r.subagents?.length) {
       body.append(
         h('div', { class: 'sec-t', text: `Subagents (${r.subagents.length})` }),
-        h('div', { class: 'bars' }, r.subagents.map((s) => h('div', { class: 'bar-row' },
-          h('span', { class: 'name', text: `${s.name} [${s.state}]` }),
-          h('span', { class: 'val muted', text: s.task ? (s.task.slice(0, 50) + (s.task.length > 50 ? '…' : '')) : s.id })
-        )))
-      );
+        h('div', { class: 'hairline-list' }, r.subagents.map((s) => h('div', { class: 'bd-row' },
+          h('span', { class: 'hl-name', text: `${s.name} [${s.state}]` }),
+          h('span', { class: 'bd-val muted', text: s.task ? (s.task.slice(0, 50) + (s.task.length > 50 ? '…' : '')) : s.id })))));
     }
     if (r.files?.length) body.append(h('div', { class: 'sec-t', text: 'Files touched' }), h('pre', { class: 'blk', text: r.files.join('\n') }));
   } catch (e) { clear(body).append(h('div', { class: 'empty', text: 'Could not load this run: ' + e.message })); }
@@ -389,13 +497,9 @@ async function tick() {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     state.data = await r.json(); state.fails = 0;
     const l = $('#live'); l.className = 'live on';
-    const activeRuns = (state.data?.runs || []).filter((x) => x.status === 'active' || x.status === 'idle');
-    const activeAgentsCount = [...new Set(activeRuns.map((x) => x.agent))].length;
-    l.lastChild.textContent = activeRuns.length
-      ? `${activeRuns.length} active (${activeAgentsCount} agent${activeAgentsCount === 1 ? '' : 's'}) · ${new Date().toLocaleTimeString()}`
-      : 'idle · ' + new Date().toLocaleTimeString();
+    l.lastChild.textContent = fmtClock(new Date());
     render();
-  } catch (e) { state.fails++; const l = $('#live'); l.className = 'live err'; l.lastChild.textContent = state.fails > 1 ? 'disconnected: ' + e.message : 'retrying…'; }
+  } catch (e) { state.fails++; const l = $('#live'); l.className = 'live err'; l.lastChild.textContent = state.fails > 1 ? 'Disconnected' : 'Retrying…'; }
   schedule();
 }
 function schedule() { clearTimeout(state.timer); state.timer = setTimeout(tick, state.data && state.data.global.activeRuns ? 1500 : 3000); }
@@ -403,7 +507,22 @@ function schedule() { clearTimeout(state.timer); state.timer = setTimeout(tick, 
 $('#since').value = String(state.since); if ($('#since').value !== String(state.since)) $('#since').value = '86400000';
 $('#since').addEventListener('change', (e) => { state.since = +e.target.value; save(); tick(); });
 $('#agent').addEventListener('change', (e) => { state.agent = e.target.value; render(); });
-$('#pause').addEventListener('click', (e) => { state.paused = !state.paused; e.currentTarget.setAttribute('aria-pressed', String(state.paused)); e.currentTarget.textContent = state.paused ? 'Resume' : 'Pause'; const l = $('#live'); l.className = state.paused ? 'live' : 'live on'; if (state.paused) l.lastChild.textContent = 'paused'; else tick(); });
+$('#pause').addEventListener('click', (e) => {
+  state.paused = !state.paused;
+  const btn = e.currentTarget;
+  btn.setAttribute('aria-pressed', String(state.paused));
+  const label = state.paused ? 'Resume polling' : 'Pause polling';
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('title', label);
+  const ico = btn.querySelector('svg');
+  if (ico) {
+    clear(ico);
+    if (state.paused) ico.append(sv('path', { d: 'M5 3.5l7.5 4.5-7.5 4.5V3.5z', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linejoin': 'round' }));
+    else ico.append(sv('path', { d: 'M5.5 3.5v9M10.5 3.5v9', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round' }));
+  }
+  const l = $('#live'); l.className = state.paused ? 'live' : 'live on';
+  if (state.paused) l.lastChild.textContent = 'Paused'; else tick();
+});
 $('#theme').addEventListener('click', () => { const r = document.documentElement, cur = r.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); r.dataset.theme = cur === 'dark' ? 'light' : 'dark'; save(); });
 document.querySelectorAll('[data-metric]').forEach((b) => b.addEventListener('click', () => { state.metric = b.dataset.metric; document.querySelectorAll('[data-metric]').forEach((x) => x.setAttribute('aria-selected', String(x === b))); if (state.data) renderTimeline(state.data.summary); }));
 document.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', () => { state.status = b.dataset.status; document.querySelectorAll('[data-status]').forEach((x) => x.setAttribute('aria-selected', String(x === b))); render(); }));
@@ -427,10 +546,16 @@ async function loadCheckpoints() {
     if (!res.ok) return;
     const { checkpoints } = await res.json();
     const tbody = clear($('#checkpoints-body'));
+    const emptyEl = $('#checkpoints-empty');
+    const wrapEl = $('#checkpoints-wrap');
     if (!checkpoints || checkpoints.length === 0) {
-      tbody.append(h('tr', null, h('td', { colspan: '5', class: 'muted table-empty', text: 'No checkpoints recorded yet.' })));
+      if (emptyEl) emptyEl.hidden = false;
+      if (wrapEl) wrapEl.hidden = true;
+      tbody.append(h('tr', null, h('td', { colspan: '5', class: 'muted table-empty', text: 'No checkpoints recorded yet' })));
       return;
     }
+    if (emptyEl) emptyEl.hidden = true;
+    if (wrapEl) wrapEl.hidden = false;
     for (const cp of checkpoints) {
       const btn = h('button', { class: 'btn ghost view-diff-btn btn-compact', type: 'button', text: 'Diff' });
       btn.addEventListener('click', (e) => {
@@ -438,10 +563,10 @@ async function loadCheckpoints() {
         viewDiff(cp.id);
       });
       tbody.append(h('tr', { 'data-cp-id': cp.id },
-        h('td', { text: new Date(cp.createdAt).toLocaleTimeString() }),
+        h('td', { text: fmtDateTime(cp.createdAt) }),
         h('td', null, h('code', { text: cp.id })),
         h('td', { text: cp.sessionId || 'default' }),
-        h('td', { text: cp.message || '-' }),
+        h('td', { text: cp.message || '–' }),
         h('td', { class: 'num' }, btn)
       ));
     }
@@ -456,7 +581,7 @@ async function viewDiff(id) {
   const code = $('#diff-code');
   const title = $('#diff-title');
   title.textContent = `Diff with snapshot: ${id}`;
-  code.textContent = 'Loading diff...';
+  code.textContent = 'Loading diff…';
   panel.hidden = false;
   try {
     const res = await api(`/api/checkpoints/${encodeURIComponent(id)}/diff`);
@@ -470,11 +595,11 @@ async function viewDiff(id) {
 
 $('#rollback-btn')?.addEventListener('click', async () => {
   if (!activeCheckpointId) return;
-  if (!confirm(`Are you sure you want to rollback working directory to snapshot ${activeCheckpointId}? Any uncommitted changes will be replaced.`)) return;
+  if (!confirm(`Roll back working directory to snapshot ${activeCheckpointId}? Uncommitted changes will be replaced.`)) return;
   try {
     const res = await api(`/api/checkpoints/${encodeURIComponent(activeCheckpointId)}/rollback`, { method: 'POST' });
     if (!res.ok) throw new Error(await res.text());
-    alert(`Successfully rolled back to snapshot ${activeCheckpointId}`);
+    alert(`Rolled back to snapshot ${activeCheckpointId}`);
     $('#diff-panel').hidden = true;
     loadCheckpoints();
   } catch (e) {
@@ -489,6 +614,7 @@ $('#close-diff-btn')?.addEventListener('click', () => {
 });
 
 $('#refresh-checkpoints')?.addEventListener('click', loadCheckpoints);
+$('#refresh-checkpoints-inline')?.addEventListener('click', loadCheckpoints);
 
 renderQuota();
 loadQuota();

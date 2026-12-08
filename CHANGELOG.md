@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.8.0] - 2026-12-08
+
+### Added
+- Dashboard (`ab ui`) redesigned: editorial layout with serif numerals, one accent, light and dark themes, responsive down to 390px, hover tooltips on the activity chart.
+- Subscription quota panel in the dashboard (`GET /api/quota`): remaining 5h and weekly windows for Claude Code, Codex, Antigravity and Gemini when measurable, "Not measured" otherwise. Cached for 60 s, time-boxed, behind the dashboard token; no credentials leave the server.
+- Docs: usage examples for the CLI and the MCP bridge in README and docs/REFERENCE.md; commands, flags and defaults re-checked against the source.
+
+### Changed
+- Development experiments, research data and test plans removed from the repository and the published package.
+- `scripts/demo-data.mjs` now imports the built telemetry module.
+
 ## [0.7.0] - 2026-12-08
 
 ### Changed
