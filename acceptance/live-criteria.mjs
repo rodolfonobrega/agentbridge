@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Live, behavioural verification of docs/ACCEPTANCE_CRITERIA.md against the REAL agent CLIs (cheapest models), through this
+// Live, behavioural verification of the tool/skill/isolation/delegation criteria against the REAL agent CLIs (cheapest models), through this
 // repo's own build. Evidence is a file on disk or a run record, never only what a model says.
 //   node acceptance/live-criteria.mjs                 # everything
 //   AB_CRIT=tools,delegation,ui node acceptance/live-criteria.mjs
