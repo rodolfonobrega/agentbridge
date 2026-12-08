@@ -159,6 +159,9 @@ export function mcpConfigFor(callerAgent: string, opts: McpConfigOptions = {}): 
   const env: Record<string, string> = {
     AGENTBRIDGE_DEPTH: String(depth),
     AGENTBRIDGE_PERMS: permissions,
+    // The nested bridge must not inherit a higher ceiling from the process env (config reads PERMS_CEILING before PERMS):
+    // a delegate can never ask for more than the permissions it was given.
+    AGENTBRIDGE_PERMS_CEILING: permissions,
     AGENTBRIDGE_SUBDELEGATION: String(subdelegation),
   };
   if (maxDepth != null) env.AGENTBRIDGE_MAX_DEPTH = String(maxDepth);

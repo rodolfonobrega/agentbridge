@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { AgentError, retryAfterMs, retryHeaderMs } from '../core/errors.js';
 import { resolveBinary } from '../core/spawn.js';
 import { ev } from '../core/events.js';
-import { validateOptions } from '../index.js';
+import { validateOptions, rejectCompaction, rejectDisallowedTools } from '../index.js';
 import { home, scheduleRetention } from '../bridge/runs.js';
 import { extractJson } from '../extras/schema.js';
 import { AgentAdapter, AgentEvent, RunResult } from '../types/index.js';
@@ -293,6 +293,8 @@ export function makeEndpointAdapter(cfg: EndpointConfig): AgentAdapter {
     },
     async *run(opts: any): AsyncGenerator<AgentEvent, RunResult, void> {
       const o = validateOptions(opts);
+      rejectDisallowedTools(o, 'endpoint');
+      rejectCompaction(o, 'endpoint');
       const env = { ...process.env, ...(o.env || {}) };
       const model = o.model || cfg.defaultModel || (await adapter.models!(env))[0];
 

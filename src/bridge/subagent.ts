@@ -152,6 +152,7 @@ async function runOnce({
     const grandchildEnv: Record<string, string> = {
       AGENTBRIDGE_DEPTH: String(depth),
       AGENTBRIDGE_PERMS: permissions,
+      AGENTBRIDGE_PERMS_CEILING: permissions,
       AGENTBRIDGE_SUBDELEGATION: String(subdelegation),
       AGENTBRIDGE_ATTEST_KEY: attestKey,
       AGENTBRIDGE_ATTEST_BIND: bind,
@@ -197,6 +198,7 @@ async function runOnce({
     env: {
       AGENTBRIDGE_DEPTH: String(depth),
       AGENTBRIDGE_PERMS: permissions,
+      AGENTBRIDGE_PERMS_CEILING: permissions,
       AGENTBRIDGE_ATTEST_KEY: attestKey,
       ...(rest.env || {}),
       AGENTBRIDGE_SUBDELEGATION: String(subdelegation),

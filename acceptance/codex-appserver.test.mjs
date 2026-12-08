@@ -60,6 +60,7 @@ test('codex app-server: live turn with streaming deltas and session continuity',
   const gen1 = codex.run({
     cwd,
     prompt: 'Reply with exactly: HELLO_APP_SERVER',
+    session: { mode: 'new' }, // continuity below needs a persisted session (library default is ephemeral)
     transport: 'app-server',
     permissions: 'full',
     timeoutMs: T,

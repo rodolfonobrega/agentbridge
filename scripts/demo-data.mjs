@@ -10,10 +10,10 @@ const H = 3600_000, now = Date.now();
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const AGENTS = [
-  { agent: 'claude', model: 'claude-sonnet-4-5', w: 5, ms: [4000, 40000], tok: [6000, 60000], cost: true, tools: ['Read', 'Edit', 'Bash', 'Grep'] },
-  { agent: 'codex', model: 'gpt-5.6-luna', w: 4, ms: [6000, 60000], tok: [5000, 50000], tools: ['shell', 'apply_patch'] },
-  { agent: 'opencode', model: 'opencode-go/glm-5.3-flash', w: 2, ms: [3000, 30000], tok: [3000, 30000], tools: ['read', 'bash'] },
-  { agent: 'agy', model: 'gemini-3.8-flash', w: 2, ms: [5000, 45000], tok: [4000, 40000], tools: ['view_file', 'run_command'] },
+  { agent: 'claude', model: 'claude-sonnet-5-5', w: 5, ms: [4000, 40000], tok: [6000, 60000], cost: true, tools: ['Read', 'Edit', 'Bash', 'Grep'] },
+  { agent: 'codex', model: 'gpt-6-luna', w: 4, ms: [6000, 60000], tok: [5000, 50000], tools: ['shell', 'apply_patch'] },
+  { agent: 'opencode', model: 'opencode/deepseek-v4.1-flash-free', w: 2, ms: [3000, 30000], tok: [3000, 30000], tools: ['read', 'bash'] },
+  { agent: 'agy', model: 'gemini-4-hydrogen-low', w: 2, ms: [5000, 45000], tok: [4000, 40000], tools: ['view_file', 'run_command'] },
   { agent: 'pi', model: 'ollama/glm-5.3-flash:cloud', w: 2, ms: [2000, 20000], tok: [1500, 15000], tools: ['read', 'write'] },
   { agent: 'ollama', model: 'qwen3:14b', w: 1, ms: [1500, 9000], tok: [200, 2500], tools: [] },
 ];

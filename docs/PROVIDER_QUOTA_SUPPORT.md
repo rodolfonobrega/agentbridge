@@ -38,7 +38,7 @@ When quota routing is enabled, percentages are inclusive remaining-percent gates
 
 ```bash
 ab run claude "Review and implement this change" --model sonnet --permissions edit --min-remaining-percent 30 \
-  --fallback 'agy@15:gemini-3.8-flash-low,codex@20,ollama:qwen2.5-coder:14b'
+  --fallback 'agy@15:gemini-4-hydrogen-low,codex@20,ollama:qwen2.5-coder:14b'
 ```
 
 Here the primary needs at least 30% remaining. AGY and Codex use their own explicit thresholds; Ollama is a final ungated fallback. For `check_quota`, specify the model when a reader is model-specific, for example `check_quota({ agent: 'agy', model: 'claude-sonnet-5-5' })`; read the MCP result envelope's structured content or text block rather than assuming the tool returns a bare object.

@@ -53,7 +53,7 @@ test('REAL: cwd with spaces + default cheap model + progress notifications + met
   const c = rpc();
   try {
     await init(c);
-    const r = await c.tool('ask_claude', { prompt: 'reply with exactly PONG', cwd }, { _meta: { progressToken: 'p1' } });
+    const r = await c.tool('ask_claude', { prompt: 'reply with exactly PONG', cwd, session: { mode: 'new' } }, { _meta: { progressToken: 'p1' } });
     assert.ok(!r.result.isError, text(r)); assert.match(text(r), /PONG/);
     const s = r.result.structuredContent;
     assert.match(s.model, /haiku/); assert.ok(s.sessionId); assert.equal(s.depth, 1); assert.ok(s.usage.output > 0);
@@ -67,8 +67,8 @@ test('REAL: concurrent calls (2 asks + ping while in flight)', T, async () => {
   const c = rpc();
   try {
     await init(c);
-    const a = c.tool('ask_claude', { prompt: 'reply with exactly ALPHA' });
-    const b = c.tool('ask_claude', { prompt: 'reply with exactly BRAVO' });
+    const a = c.tool('ask_claude', { prompt: 'reply with exactly ALPHA', session: { mode: 'new' } });
+    const b = c.tool('ask_claude', { prompt: 'reply with exactly BRAVO', session: { mode: 'new' } });
     const t0 = Date.now(); await c.call('ping', {}); assert.ok(Date.now() - t0 < 2000, 'server stays responsive');
     const [ra, rb] = await Promise.all([a, b]);
     assert.match(text(ra), /ALPHA/); assert.match(text(rb), /BRAVO/);
@@ -127,10 +127,11 @@ test('REAL: async dispatch/wait/check/list/cancel + idempotency + persisted regi
 
 // 3-level chain: caller(depth0) -> L1(bridge depth1) -> L2(bridge depth2 => guard must fire). Proves the depth env reaches the MCP child.
 for (const caller of ['claude', 'codex']) {
-  test(`REAL: 3-level chain via ${caller} hits recursion guard`, T, async () => {
+  const skipNested = caller === 'codex' && process.platform === 'win32' ? 'codex cannot start its sandbox nested inside another codex sandbox on Windows (documented limitation)' : false;
+  test(`REAL: 3-level chain via ${caller} hits recursion guard`, { ...T, skip: skipNested }, async () => {
     const lvl = (p) => `Use your ask_${caller} tool once with this prompt: "${p}". Reply with exactly the text (or error) it returns.`;
     const task = lvl(lvl(lvl("hi")));
-    const r = await runAsSubagent({ caller, callee: caller, task, model: caller === 'claude' ? 'haiku' : 'gpt-5.6-luna', cwd: tmp(), timeoutMs: 280000, maxDepth: 2, calleeModel: caller === 'claude' ? 'haiku' : 'gpt-5.6-luna' });
+    const r = await runAsSubagent({ caller, callee: caller, task, model: caller === 'claude' ? 'haiku' : 'gpt-6-luna', cwd: tmp(), timeoutMs: 280000, maxDepth: 2, calleeModel: caller === 'claude' ? 'haiku' : 'gpt-6-luna' });
     console.log(`[chain ${caller}] text=${JSON.stringify(r.text.slice(0, 200))}`);
     assert.match(r.text, /Recursion guard|AGENTBRIDGE_DEPTH/i);
   });
@@ -208,10 +209,10 @@ test('REAL: idempotency is atomic across processes and bound to the prompt', T, 
 });
 
 // mixed 3-level chain: codex -> claude -> codex -> (claude: guard)
-test('REAL: mixed 3-level chain codex->claude->codex->claude hits recursion guard', T, async () => {
+test('REAL: mixed 3-level chain codex->claude->codex->claude hits recursion guard', { ...T, skip: process.platform === 'win32' ? 'nested codex sandbox on Windows (documented limitation)' : false }, async () => {
   const ask = (agent, p) => `Use your ask_${agent} tool once with this prompt: "${p}". Reply with exactly the text (or error) it returns.`;
   const task = ask('claude', ask('codex', ask('claude', 'hi')));
-  const r = await runAsSubagent({ caller: 'codex', callee: 'claude', task, model: 'gpt-5.6-luna', calleeModel: 'haiku', cwd: tmp(), timeoutMs: 290000, maxDepth: 2 });
+  const r = await runAsSubagent({ caller: 'codex', callee: 'claude', task, model: 'gpt-6-luna', calleeModel: 'haiku', cwd: tmp(), timeoutMs: 290000, maxDepth: 2 });
   console.log(`[mixed chain] ${JSON.stringify(r.text.slice(0, 200))}`);
   assert.match(r.text, /Recursion guard/i);
 });

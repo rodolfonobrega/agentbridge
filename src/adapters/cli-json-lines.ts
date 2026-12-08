@@ -13,7 +13,7 @@
 import { spawnProc } from '../core/spawn.js'
 import { AgentError } from '../core/errors.js'
 import { ev, parseJsonLine } from '../core/events.js'
-import { validateOptions } from '../index.js'
+import { validateOptions, rejectCompaction, rejectDisallowedTools } from '../index.js'
 import { AgentAdapter, AgentEvent, RunOptions, RunResult } from '../types/index.js'
 
 export interface CliJsonLinesAdapterConfig {
@@ -63,6 +63,9 @@ export function cliJsonLinesAdapter(cfg: CliJsonLinesAdapterConfig): AgentAdapte
     },
     async *run(opts: any): AsyncGenerator<AgentEvent, RunResult, void> {
       const o = validateOptions(opts)
+      rejectDisallowedTools(o, cfg.name)
+      rejectCompaction(o, cfg.name);
+      rejectDisallowedTools(o, cfg.name);
       if (o.session?.mode === 'continue' || o.session?.mode === 'fork') {
         throw new AgentError('BAD_OPTION', `${Name} adapter does not support session mode "${o.session.mode}"`, { agent: cfg.name })
       }

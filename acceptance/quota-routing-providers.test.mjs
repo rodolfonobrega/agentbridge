@@ -101,7 +101,7 @@ test('library quota routing pins AGY measurement and execution to the same defau
     let result = await iterator.next();
     while (!result.done) result = await iterator.next();
     assert.equal(result.value.text, 'done');
-    assert.equal(executedModel, 'gemini-3.8-flash-low');
+    assert.equal(executedModel, 'gemini-4-hydrogen-low');
   } finally {
     clearQuotaFixtures();
   }

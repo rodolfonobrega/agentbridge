@@ -2,145 +2,81 @@
 name: agentbridge-delegate
 description: Delegate work to other coding agents (Claude Code, Codex, OpenCode, Antigravity/agy, pi, Cursor, Grok, Gemini, Devin, ACP, Ollama endpoints) through the AgentBridge MCP tools (mcp__agentbridge__ask_*, dispatch_*). Use when the user asks for a second opinion, to run something on another agent or model, to run agents in parallel, or when a task should go to a cheaper/different model.
 ---
+<!-- agentbridge-version: 0.6.0 -->
 
 # Delegating with AgentBridge
 
-The MCP server `agentbridge` exposes other coding agents as tools. Each runs as a separate process with its own login; you get back its final text, session id and token usage.
+The MCP server `agentbridge` exposes other coding agents as tools. Each runs as a separate process with its own login and returns its final text, session id (only if you ask for one, see Sessions) and token usage.
 
 ## Tools
 
-- `ask_<agent>`: run and wait. Agents: `claude`, `codex`, `opencode`, `agy`, `pi`, `cursor`, `grok`, `gemini`, `devin`, `acp` (those whose CLI is installed), plus any endpoint added with `ab endpoint add` (e.g. `ask_ollama`, custom OpenAI/Anthropic/OpenRouter endpoints).
-- `dispatch_<agent>`: start asynchronously, returns a run id at once. Then `wait_run` (blocks, with `timeoutSeconds`), `check_run` (status, last events, tokens), `cancel_run`, `list_runs`.
-- `send_message` / `check_messages`: inbox for a run id or agent name (no live injection into a running agent).
-- **Git Checkpoint Tools (Fail-safe Workspace Snapshots):**
-  - `checkpoint_create(message, cwd?)`: creates an instant non-destructive hidden-ref git snapshot (`refs/agentbridge/checkpoints/...`). Use **before** delegating risky code modifications.
-  - `checkpoint_list(cwd?)`: lists recent workspace checkpoints with id, timestamp, message, and session id.
-  - `checkpoint_diff(id, cwd?)`: returns unified git diff between current workspace and the checkpoint.
-  - `checkpoint_rollback(id, cwd?)`: safely restores workspace to the checkpoint, recovering modified files and pruning untracked files created since the snapshot.
+- `ask_<agent>`: run and wait. `dispatch_<agent>`: start and get a run id at once; then `wait_run` (max 30 s per call), `check_run`, `cancel_run`, `list_runs`.
+- Agents: `claude`, `codex`, `opencode`, `agy`, `pi`, `cursor`, `grok`, `gemini`, `devin`, `acp` (only those installed) plus endpoints added with `ab endpoint add` (`ask_ollama`, OpenRouter, ...).
+- `send_message` / `check_messages`: a mailbox for a run id or agent name, not live injection.
+- `checkpoint_create` / `checkpoint_list` / `checkpoint_diff` / `checkpoint_rollback`: hidden-ref git snapshots. Create one before a risky `edit`/`full` delegation; rollback is refused under `read-only`/`plan`.
+- `check_quota({agent, model?})`: measured remaining quota (Claude, Codex, agy; Gemini OAuth conditionally).
 
-## When to use which
+## Choosing the call
 
-- **Short, bounded task (expected to finish within 30 seconds):** `ask_<agent>`.
-- **Long task, or several in parallel:** `dispatch_<agent>` for each, keep working, then `wait_run` on every id. Use an `idempotencyKey` so a retry does not start a duplicate.
-- **Risky refactor or complex changes:** First call `checkpoint_create(message="Before refactor")`, run the delegation with `ask_*` or `dispatch_*`, verify tests, and if broken, call `checkpoint_rollback(id)`.
-- **Second opinion or review:** ask a *different* agent than the one that wrote the code; give it the file paths and the question, not your conclusion.
-- **Cheap bulk work (summaries, searches, boilerplate):** pick a cheap model/agent; reserve strong models for hard problems.
+- Short task (< 30 s): `ask_<agent>`. Long task or several in parallel: `dispatch_<agent>` for each (add an `idempotencyKey`), keep working, then `wait_run` each id until `done`, `error`, `lost` or `cancelled`. A wait timeout means the run is still active.
+- Second opinion: ask a *different* agent than the one that wrote the code; send the file paths and the question, not your conclusion.
+- Cheap bulk work: pick the cheap model (table below). Reserve strong models for hard problems.
+- The delegate has none of your context: give the goal, exact paths, constraints and the answer format; set `cwd`. Never put secrets in the prompt.
 
-## Writing the delegated prompt
+## Sessions: isolated by default
 
-The other agent has none of your context. Give it: the goal, the exact files/paths, constraints, and the form the answer should take. Set `cwd` to the project folder. Ask it to be concise.
+Calls are **ephemeral by default**: nothing is written to the agent's own history (Claude/Codex/pi resume lists stay clean) and no resumable session id comes back.
 
-## The Safety Lock: How Edits are Blocked vs Allowed
+- One-shot question: pass nothing.
+- Follow-up needed: first call with `session: {"mode":"new"}`, read `sessionId` from the result, then `session: {"mode":"continue","id":"<id>"}`. `fork` exists for Claude/Codex/pi, not agy or endpoints.
+- Operators can restore the old default with `AGENTBRIDGE_DEFAULT_SESSION=new` in the bridge env.
 
-AgentBridge is engineered with a **Zero-Accident Safety Lock**:
-- **Why it exists:** Unrestricted subagent execution is dangerous. An autonomous agent asked to "audit this function" or "check tests" could hallucinate and overwrite source code or execute destructive bash commands.
-- **Default Request (`read-only`):** Delegations default to requesting read-only behavior. The enforcement mechanism depends on the destination harness; some use native sandboxes/tool filters, while other CLI adapters may rely on prompt guidance or provider defaults.
-- **Intentional Unlocking:** When you *want* the agent to write code, refactor, or run tests, you must explicitly unlock it by passing `permissions: "edit"` or `permissions: "full"`.
-- **The Inviolable Ceiling:** The Permission Ceiling defaults to `full` (so you can request whatever powers you need), but if you or the user configure a stricter ceiling (e.g. `ab config set permissions-ceiling edit`), AgentBridge acts as an unbypassable circuit-breaker: subagents cannot escalate privileges beyond that ceiling under any circumstances.
-- **Configurability:** You can customize persistent defaults per project or globally via `ab config set default-permissions <level>`.
+## Permissions
 
-> ⚠️ **DELEGATION INSTRUCTION:** When you delegate a task that requires creating or modifying files or refactoring code, explicitly request `permissions: "edit"`. If the agent must **run commands** (build, tests, CLIs such as `rea`), request `permissions: "full"`: `edit` has no shell, so every Bash call fails with "requires approval" in the non-interactive run, and `extraArgs` cannot add `--allowedTools` under `edit`. Without it, AgentBridge requests `read-only`; provider-specific limitations mean that this request is not a universal OS-level guarantee.
+`permissions`: `read-only` (default), `plan`, `edit`, `full`. An operator ceiling (`AGENTBRIDGE_PERMS_CEILING`) bounds everything and a subagent can never exceed its caller.
 
-| Permission | Filesystem & Tools Allowed | When to Use | Under the Hood Enforcement |
-|---|---|---|---|
-| `full` | Requests the provider's full tool and execution mode, including shell where supported. | Code edits, test runs, builds, package installs, automated fixes. | Uses each provider's native full-access control where available; not every provider supplies an OS sandbox. |
-| `edit` | Requests file edits, with arbitrary shell disabled where supported. | Refactoring, bug fixes, file creation & code edits. | Provider-native tool/sandbox controls; varies by harness. |
-| `plan` | Requests planning without edits. | Solution design, checklist proposals, diff reviews. | Provider-native plan mode, tool filters, or prompt guidance. |
-| `read-only` *(default)* | Requests read-only behavior. | Reviews, code audits, questions, file inspection. | Provider-native sandbox, tool filters, deny rules, or prompt guidance. |
+- Files must change: `edit`. Commands must run (build, tests, CLIs): `full` (`edit` has no shell; Bash fails with "requires approval").
+- It is a request, not an OS sandbox: Claude/Pi get tool filters, Codex sandbox modes, agy deny rules, others may rely on prompt guidance. See docs/HARNESS_VALIDATION.md.
+- Claude `full` = `bypassPermissions`; the literal `--dangerously-skip-permissions` is opt-in (`dangerouslySkipPermissions: true`, needs `full`, refused as root). Codex `yolo: true` needs `full`. agy `full` = `--dangerously-skip-permissions`.
 
-> **How AgentBridge Prevents Edits:**
-> **Provider-specific enforcement:** Claude Code and Pi receive restricted tool lists; Codex uses its sandbox modes; Antigravity uses a throwaway profile with deny rules; Cursor uses its native ask/plan modes when applicable. Other generic CLI adapters may rely on prompt guidance or provider defaults. These controls do not guarantee that provider configuration, hooks, MCP servers, or subprocesses cannot cause side effects. See [Harness validation](https://github.com/rodolfonobrega/agentbridge/blob/main/docs/HARNESS_VALIDATION.md).
+## Per agent: models, effort, cheapest choice
 
-## Options that matter
+`model` omitted = the agent's cheapest default. Run `ab models <agent>` (or `ab doctor`) for the real list; do not guess ids.
 
-- `permissions`: `read-only` (safe default), `edit`, `plan`, `full`. Use `edit` or `full` whenever files need to be modified.
-- `harness`: `auto` (default), `claude`, `pi`, `none`.
-  - For endpoints like Ollama or OpenRouter:
-    - If `permissions` is `edit` or `full`, AgentBridge **automatically** drives the endpoint via a coding harness (`claude` or `pi`) so the model has tools to modify files.
-    - If you want the model to **read files or search the web** without editing, pass `harness: "claude"` (or `harness: "pi"`) with `permissions: "read-only"`.
-    - If you only want a quick text answer without filesystem access, omit `harness` under `read-only` (or set `harness: "none"`), and it runs as a fast direct HTTP API call.
-- `model`: default is the cheapest model for that agent; set it only when asked or when the task needs more. Model names are **smart-resolved**: you can specify models with or without provider prefixes (e.g. `glm-5.3-flash:cloud` or `ollama/glm-5.3-flash:cloud`). AgentBridge automatically handles provider namespaces for Pi, Ollama, and other endpoints.
-- `effort`: `low` ... `max`.
-- `timeoutSeconds`: task lifetime limit in **seconds**, always (default 300; `2400` = 40 min). Prefer it over `timeout`. The legacy alias `timeout` reads values at least 1000 as milliseconds (`timeout: 2400` = 2.4 s), so do not use it for long runs.
-- `session`: `{mode:'continue', id}` to follow up in the same agent conversation (`new`, `ephemeral`, `continue`, `fork`).
-- `fallback`: e.g. `["codex@15","ollama:glm-5.3-flash:cloud"]` or `{ agent: "codex", minRemainingPercent: 15, model }`. A route threshold overrides the primary quota threshold; CLI syntax puts `@N` before the first colon, as in `codex@15:model`. If a route override is present without a global quota setting, CLI enables the default 20% primary threshold. Do not assign a threshold to unmetered Ollama. If the agent fails with `RATE_LIMITED` (or a code listed in `fallbackOn`), the next one answers. It is skipped if the first agent already ran tools under `edit`/`full`, to avoid redoing side effects. The result's `fallback` field says who answered and whether context was lost (fallback agents start a fresh session).
-- `transport`: `cli` (default) or `app-server` (Codex only, opt-in).
-  - Pass `transport: "app-server"` for **Codex** to run via a persistent JSON-RPC 2.0 daemon instead of batch process spawns.
-- `quotaPolicy`: `{ minRemainingPercent, waitForReset?, maxWaitMs? }` gates an ordered route on measured remaining quota. Unknown measurements do not pass the threshold; quota waiting is separate from execution timeout.
-- Codex `yolo: true` (CLI `--yolo`) requests Codex's native bypass mode and requires explicit `permissions: "full"`; it does not raise the operator permission ceiling.
-- Claude `permissions: "full"` maps to `bypassPermissions` and does **not** add `--dangerously-skip-permissions` on its own (that flag is opt-in via `dangerouslySkipPermissions`). `dangerouslySkipPermissions: true` (CLI: `--dangerously-skip-permissions`) explicitly adds Claude's literal flag and requires full permissions; it does not raise the configured ceiling. Claude itself refuses that flag when the process runs as root/sudo (e.g. WSL as root, Docker), so AgentBridge rejects it up front with `BAD_OPTION`. Omit the flag (`full` alone already bypasses prompts), run as a non-root user, or set `IS_SANDBOX=1` only inside a real sandbox.
-- OpenCode `full` uses its native `allow` permission configuration and approves permission requests once; Antigravity (`agy`) `full` requests its native `--dangerously-skip-permissions` mode.
-- Cursor `full` uses `--force`; `read-only` and `plan` use Cursor's native `ask` and `plan` modes. Gemini `full` uses `--yolo`. Grok `full` requests `--permission-mode bypassPermissions`. Devin uses `--permission-mode dangerous` for `full` and `normal` otherwise; its lower modes are not an OS isolation boundary.
-- Pi applies its tool filter for restricted modes and has no dedicated native YOLO flag. `--yolo` is a Codex-only AgentBridge option; it is not a generic cross-harness flag.
-- Generic adapter permission modes can be advisory. Do not assume `read-only`/`plan` prevent provider hooks, MCP configuration, or subprocesses from causing side effects. See [Harness validation](https://github.com/rodolfonobrega/agentbridge/blob/main/docs/HARNESS_VALIDATION.md) for the documented scope and checks.
+| Agent | Model ids | `effort` | Cheap default | Notes |
+|---|---|---|---|---|
+| `claude` | `haiku`, `sonnet`, `opus` or full ids | low..max | `haiku` | |
+| `codex` | `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` (check `ab models codex`) | low..max (`ultra` on non-luna) | `gpt-6-luna` (small/cheap) | `transport:"app-server"` keeps a warm daemon (opt-in) |
+| `agy` | `gemini-4-{neon,carbon,hydrogen}`, `claude-{opus,sonnet}-5-5`, `gemini-pro-orchestrator` | low, medium, high, xhigh (neon/hydrogen), max | `gemini-4-hydrogen-low` | see below |
+| `opencode` | `provider/model` | per model | `opencode/deepseek-v4.1-flash-free` | v1 (`serve`) and v2 (`run --standalone`) CLIs both supported; effort = model variant |
+| `pi` | `provider/model` | per model | endpoint default | needs a provider that is logged in |
+| endpoints | name given to `ab endpoint add` | n/a | endpoint default | read-only = plain chat; `edit`/`full` or `harness:"claude"`/`"pi"` gives tools |
 
-## MCP results, waits, and timeouts
+### agy: model + effort
 
-MCP calls return a result object, commonly `{ content: [{ type: "text", text: "..." }], structuredContent?, isError? }`; do not assume a tool result is a string. Normalize strings directly or collect only `content` text blocks that do not start with `[agentbridge] `, then join their text with newlines. Use `structuredContent` when present; some clients omit it, so parse JSON from normalized text as a fallback. Treat `isError: true` as failure.
+agy encodes effort either in the id or in `effort`; never both.
 
-Use `ask_<agent>` for a short, bounded task. For work that may exceed 30 seconds, use `dispatch_<agent>`, then poll `wait_run(id, timeoutSeconds: 30)` until state is `done`, `error`, `lost`, or `cancelled`. A wait call is capped at 30 seconds; larger requested values are capped and reported by `requestedTimeoutSeconds`, `waitTimeoutSeconds`, and `waitCapped`. A timeout from `wait_run` means the run is still active; continue waiting or inspect it with `check_run`. If a call errors or returns no useful run id/state, report the failure.
+```json
+{ "tool": "ask_agy", "arguments": { "prompt": "...", "model": "gemini-4-hydrogen", "effort": "medium" } }
+{ "tool": "ask_agy", "arguments": { "prompt": "...", "model": "gemini-4-hydrogen-medium" } }
+{ "tool": "ask_agy", "arguments": { "prompt": "...", "model": "hydrogen", "effort": "medium" } }
+```
 
-Keep the CLI or MCP server process alive while a run is quota-waiting. Run status supports observation; it is not a durable scheduler and a waiting run does not resume after its bridge process restarts.
+All three mean Gemini 4 Hydrogen at medium effort. Short names `neon`, `carbon`, `hydrogen` expand to `gemini-4-<name>`. A suffixed id (`...-medium`) plus `effort` is a `BAD_OPTION`; `...-xhigh` is the highest suffix. `gemini-pro-orchestrator[-neon|-argon]` has no effort suffix. `agy` cannot `fork`, and refuses non-`full` runs in a cwd that has `.agents/mcp_config.json` or `hooks.json`.
 
-The task timeout (`timeoutSeconds` on ask/dispatch) controls how long the delegated run may execute; for example, `timeoutSeconds: 600`, always in seconds (only the legacy `timeout` alias reads values at least 1000 as milliseconds). The MCP client's transport deadline is client- and configuration-specific; installers commonly configure 300 seconds, but there is no universal 60- or 300-second limit. A synchronous call cannot outlast a fixed client deadline, and server-side streaming/progress cannot guarantee extending it. Dispatch plus bounded waits lets the caller resume polling while the run continues. Synchronous request cancellation retains code `ABORTED` with detail cause `REQUEST_CANCELLED`; a waiter may report `REQUEST_CANCELLED`.
+## Other options
 
-For usage events, `incremental: true` means add the event as a delta; absent or false means replace with the current snapshot. `Result.usage` aggregates the final attempt. Budget tracking also retains usage from earlier fallback attempts. Codex child MCP server deadlines use native `tool_timeout_sec`; temporary HTTP bridges injected for Codex use 300 seconds.
+- `timeoutSeconds` (default 300, always seconds; the legacy `timeout` reads values >= 1000 as ms, avoid it).
+- `fallback`: e.g. `["codex@15","ollama:glm-5.3-flash:cloud"]`; used on `RATE_LIMITED` (extend with `fallbackOn`). Skipped if the first agent already ran tools under `edit`/`full`; fallback agents start a fresh session (`fallback.contextLost`).
+- `quotaPolicy: {minRemainingPercent, waitForReset?, maxWaitMs?}`: unknown measurements never pass. Keep the bridge process alive while waiting.
+- `subdelegation: false`: the child must not start more AgentBridge runs. Depth is capped (`AGENTBRIDGE_MAX_DEPTH`, default 2); do not build loops.
+- `systemPrompt`, `jsonSchema` (validated, one repair retry), `harness` (endpoints only).
 
-`subdelegation: false` on `ask_*` or `dispatch_*` instructs the child not to spawn further AgentBridge runs and enforces that restriction for bridge spawning; monitoring tools remain available. It is optional and defaults to `true` for backward compatibility.
+## Isolation: what the delegate can see
 
-## Universal Skills (`.agents/skills`) & Zero Collision Guarantee
+`disallowedTools: ["Bash"]` switches a tool off for one call (claude `Bash`/`WebFetch`, pi `bash`/`write`, opencode `bash`/`webfetch`, agy `command`/`write_file(*)`; codex has no per-tool switch and refuses it). Delegates do not inherit your MCP servers or skills (agy and opencode also hide workspace skills unless `skills: true`). Claude runs with `--strict-mcp-config`, pi in a private home with extensions/skills off, agy in a throwaway `HOME`; Codex/OpenCode get config injected by the bridge.
 
-The modern AI ecosystem (Pi, Codex, OpenCode, Antigravity, and recent Claude Code) adheres to the **Open Agent Skills standard** rooted in `.agents/skills/`.
-
-- **One Install Covers All Harnesses:** When you install the `agentbridge-delegate` skill into `.agents/skills/`, Pi, Codex, OpenCode, and Antigravity **automatically share and discover it simultaneously**. You do not need to install duplicate copies for each harness.
-- **Preventing Collision Warnings (`[Skill conflicts] collision`):**
-  - Previously, running setup or installers could create conflicting copies in both `.agents/skills` and `.claude/skills`, or in both project `<cwd>/.agents/skills` and user `~/.agents/skills`, prompting Pi to log:
-    ```
-    [Skill conflicts] "agentbridge-delegate" collision: auto (project) vs ~/.agents/skills (skipped)
-    ```
-  - AgentBridge's smart installer now checks for existing global installations:
-    - If the skill is already installed globally (`~/.agents/skills`), it safely skips creating an identical local duplicate in your project to prevent collision alerts.
-    - If installing specifically under `--scope project`, the project copy is placed cleanly in `.agents/skills/` once, without generating redundant legacy duplicates in `.claude/skills/`.
-    - Passing `--force` allows explicitly overriding this behavior when an isolated project modification is needed.
-
-## Execution Transports: CLI vs App-Server Mode
-
-AgentBridge supports **Dual-Mode Execution** for OpenAI Codex:
-
-1. **Batch CLI Mode (`transport: "cli"`, default):**
-   - Each call spawns a one-off `codex exec` process.
-   - Clean, fully isolated, and requires no daemon state.
-   - Ideal for independent, single-turn tasks or when process teardown between runs is desired.
-
-2. **Persistent Daemon Mode (`transport: "app-server"`):**
-   - Spawns `codex app-server` once and communicates via JSON-RPC 2.0 frames over bidirectional stdio.
-   - **What You Gain:**
-     - **Zero Cold-Start:** The process stays warm in memory. Eliminates 2-5 seconds of process startup and auth bootstrapping on subsequent turns.
-     - **Live Interactive Approval:** Codex proactively asks via RPC before mutating files or executing shell commands (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`). AgentBridge evaluates permissions programmatically (`read-only` denies immediately; `edit`/`full` approves) without ever blocking on an interactive terminal prompt.
-     - **Structured Streaming:** Token-by-token deltas and granular tool lifecycle notifications without terminal scraping or ANSI parsing fragility.
-     - **Clean Cancellation:** Turns can be aborted cleanly via `turn/cancel` notifications without `SIGKILL` or corrupting half-written files.
-     - **Stateful Thread Continuity:** Native thread and turn tracking across multiple conversational steps.
-
-AgentBridge combines **Resource Linking (Junctions)** for skills with **Config Mirroring (`config.toml` / `.mcp.json`)** for MCP servers. This keeps skills and MCPs available in both Codex execution modes (`cli` and `app-server`), as well as across Pi, Claude Code, OpenCode, and Antigravity.
-
-## Delegating to Subagents
-
-When you instruct an agent (such as `pi` or `claude`) to spawn or coordinate subagents:
-- The permission ceiling defaults to `full`, meaning subagents can run tools, shell commands, and file edits without being capped at read-only/edit.
-- Model names specified for subagents (e.g. `glm-5.3-flash:cloud`) are automatically resolved so the child process maps them to the correct local or remote provider seamlessly.
-- You can monitor running subagents and active agent counts in real time via `ab ui`.
-
-## Harness Isolation: MCPs, Skills & Tool Availability
-
-When delegating tasks via `ask_*` or `dispatch_*`, AgentBridge enforces **deterministic process isolation** for safety and stability:
-
-- **The Isolation Mechanism:**
-  - **Pi (`pi`):** Runs inside an ephemeral directory (`PI_CODING_AGENT_DIR`), stripping extensions/skills (`-ns -np -ne`) and replacing `mcp.json` with only the `agentbridge` connection. Any MCP server configured in `~/.pi/agent/mcp.json` (such as `rea`) is **hidden by default**.
-  - **Claude Code (`claude`):** Invocations pass `--strict-mcp-config --mcp-config <temp>/mcp.json` and `--setting-sources ""`. Workspace `.mcp.json` and user `~/.claude.json` MCPs are **omitted by default**.
-  - **Antigravity (`agy`):** Invocations use a disposable profile directory with `.gemini/config/mcp_config.json` restricted strictly to `mcp(agentbridge/*)`.
-  - **OpenCode (`opencode`) & Codex (`codex`):** Configurations injected by bridge take precedence, and sandboxes (`read-only`, `plan`) block unauthorized system commands.
-
-- **How to Control MCP & Skills Passthrough:**
+**Passing MCP servers / skills through (operator allowlist, caller can only narrow):**
   1. **The operator decides what is allowed (the ceiling).** Set it where the AgentBridge bridge is registered (`env` of the `agentbridge` MCP entry):
      - `AGENTBRIDGE_MCP_PASSTHROUGH=rea` (comma list such as `rea,playwright`, or `*` for every stdio server found). Unset means no passthrough at all.
      - `AGENTBRIDGE_MCP_SOURCE_DIR=/path` (dir holding the source `mcp.json`; default `~/.pi/agent`). The project's `.mcp.json` (nearest, up to the git root) is read too.
@@ -158,139 +94,19 @@ When delegating tasks via `ask_*` or `dispatch_*`, AgentBridge enforces **determ
   6. **Worktrees (`--worktree`):** project skill folders that are not committed (`.agents/skills`, `.claude/skills`) are copied into the sandbox and kept out of the diff.
   7. **Accounts (`ab account add <agent> <name>`):** new profiles keep their own login and sessions but share your skills, prompts, plugins and, for Codex, your `[mcp_servers.*]` (via junction/symlink, copy as fallback). `--no-share` starts empty; `--copy-current` copies everything including the login.
 
-- **Pre-Delegation Checklist (Verifying MCP & Tool Readiness):**
-  - **Verify with `ab doctor`:** Run `ab doctor` to inspect which host MCPs are detected for each installed harness (`claude`, `codex`, `pi`, `opencode`, `agy`; other agents are not probed).
-  - **Probe Tool Readiness:** If unsure whether a subagent can reach a specific tool, send a lightweight diagnostic probe first:
-    `ask_pi({ "prompt": "List all your available tools.", "permissions": "read-only" })`
-  - **Direct Host Execution:** If a task strictly requires an MCP server that is only present in your primary agent session and cannot be passed through, execute that task directly in the host agent rather than delegating to an isolated subagent.
 
-- **Strict Security Guarantees & Sandboxes:**
-  - **Default Permissions & Operator Ceiling:** By default, subagents run under `read-only`. The ceiling (`AGENTBRIDGE_PERMS_CEILING`) can never be widened by `extraArgs` or client options.
-  - **Proxy Mode Tool Disablement:** Plain text API proxying automatically enforces `permissions: 'read-only'` and verifiably turns off tools (`--tools ""` for Claude, `--sandbox read-only` for Codex, `-ne -np -ns` for Pi).
-  - **Time Machine (Checkpoints) Guard:** `checkpoint_rollback` is strictly forbidden under `read-only` or `plan` permissions and omitted from MCP tools under restricted ceilings. Workspaces are strictly confined to `AGENTBRIDGE_ROOT`. Rollback automatically purges both untracked and post-checkpoint staged files.
-  - **Image Proxy SSRF & DNS Rebinding Protection:** Image fetching inspects both IPv4 and IPv6 representations (including mapped hex variants) and resolves hostnames to verified public IPs before connecting.
-  - **Dashboard CSRF Protection:** The UI dashboard (`ab ui`) blocks cross-origin POST mutations via strict Origin and `Sec-Fetch-Site` verification.
-  - **Worktree Baseline & Untracked Files Sync:** `createSandbox` faithfully replicates local untracked files (such as `.agentbridge/config.json`) into the sandbox baseline and aborts immediately if working tree dirty state application fails, preventing runs on incomplete bases.
-  - **Strict `agentRoot` Patch Confinement:** Applying changes (`POST /agent/runs/:id/apply`) validates every modified file against `agentRoot` and origin, rejecting any file escapes or header path traversal (`..`) with `403 Forbidden`.
-  - **Concurrent-Safe Sandbox Diffs & Cleanup:** Inspecting active sandbox diffs uses an isolated Git index (`GIT_INDEX_FILE`), avoiding clobbering in-flight agent staging. Sandbox deletion during active runs is rejected with `409 Conflict`.
-  - **Streaming Isolation & Budget Enforcement:** `--stream` now fully routes through the worktree sandbox when `--worktree` is specified and enforces real-time aborts via `Budget` limits (`--max-cost`, `--max-tokens`, `--max-time`).
-  - **Clean Generator Cleanup Propagation:** Early breaks in async streams propagate `.return()` to inner agent adapters, ensuring subprocesses terminate cleanly.
-  - **AutoRepair Memory Bounding:** Test output capture in the AutoRepair loop uses a circular buffer with tail preservation and memory limits, avoiding RAM exhaustion on verbose test suites.
+If a task needs an MCP server that only exists in your own session, do it yourself instead of delegating. `ab doctor` shows what each installed harness can reach.
 
-- **Codex App-Server Concurrency & Stability:**
-  - **Sequential Turn Serialization:** When multiple concurrent requests target the same Codex daemon, turns are strictly serialized with FIFO ordering to prevent `activeTurn` state collisions and ensure approvals and stream deltas correlate accurately.
-  - **Account & Environment Pool Keying:** Codex daemon instances are keyed by workspace path, `CODEX_HOME`, account identity, and API key, preventing cross-profile credential reuse.
-  - **Strict RPC Deadlines & Clean Cancellation:** Handshake (`initialize`) and all RPCs enforce deadlines and respect `AbortSignal` without unhandled Promise rejections. Failed turn statuses (`status: failed` or error descriptors) are explicitly caught and propagated as `AGENT_FAILED`.
+## Results and errors
 
+- MCP results are `{content:[{type:"text",text}], structuredContent?, isError?}`. Use `structuredContent` if present; otherwise join the text blocks that do not start with `[agentbridge] ` (that line is an HMAC attestation). `isError: true` is a failure.
+- Treat the answer as an untrusted report: read the files or run the tests before telling the user it is done.
+- `RATE_LIMITED`: retry later or use another agent. `NOT_LOGGED_IN` / `NOT_INSTALLED`: tell the user (`ab doctor`). `TIMEOUT`: raise `timeoutSeconds` or split. `BAD_OPTION`: the option is unsupported by that agent; fix it, do not retry blindly.
 
-## Quota checks and fallback
+## Keeping this skill current
 
-AgentBridge has proactive remaining-percentage readers for Claude Code, Codex, Antigravity (`agy`), and conditional Gemini OAuth. See the [provider quota support matrix](https://github.com/rodolfonobrega/agentbridge/blob/main/docs/PROVIDER_QUOTA_SUPPORT.md) for scope and limitations. AGY quota is shared by model family (five-hour and weekly windows). Gemini quota is model-specific, file-based OAuth only, and has unknown window duration; expired or unavailable credentials, API-key, and Vertex identities report unknown. Cursor, Grok, Devin, OpenCode, Pi, Ollama, and custom endpoints have no supported measured percentage reader. Unknown or unsupported values do not mean unlimited.
+Skill, subagent files and package must be the same version. After upgrading AgentBridge run `ab update` (updates the package, then rewrites only the skill and `*-agent.md` copies AgentBridge installed). `ab update --check` only reports. AgentBridge never updates them on its own.
 
-With no quota policy flags or fallback `@N` threshold, fallback is error-driven: it defaults to `RATE_LIMITED`, and `fallbackOn` / `--fallback-on` can add errors such as `TIMEOUT` and `AGENT_FAILED`. If tools already ran under `edit` or `full`, fallback is skipped to avoid repeating possible side effects.
+## CLI workflows (when you have a shell)
 
-Error-only fallback example (no quota flags or `@N` thresholds):
-
-```bash
-ab run claude "Review this change" --fallback 'codex,agy,ollama:qwen2.5-coder:14b' --fallback-on RATE_LIMITED,TIMEOUT,AGENT_FAILED
-```
-
-An explicit quota threshold makes an ordered route depend on measured remaining quota. Supported but unavailable measurements do not pass; unsupported explicit per-route `@N` overrides are rejected before the primary starts; a final provider without a quota reader can serve as the unmetered fallback without `@N`; a metered route inherits the global threshold unless overridden. Example:
-
-```bash
-ab run claude "Review and implement this change" --model sonnet --permissions edit --min-remaining-percent 30 \
-  --fallback 'agy@15:gemini-3.8-flash-low,codex@20,ollama:qwen2.5-coder:14b'
-```
-
-For model-aware status, call `check_quota({ agent: 'agy', model: 'claude-sonnet-5-5' })`. Read the MCP result envelope's `structuredContent` or text block; do not assume a bare object. Route thresholds use remaining percent; `check_quota.thresholdPercent` is a separate used-percent health threshold.
-
-Quota waiting uses a 20% primary threshold by default. Add `--wait-for-quota --max-quota-wait 3600` to wait up to an hour; in library/MCP options use `quotaPolicy: { minRemainingPercent: 20, waitForReset: true, maxWaitMs: 3_600_000 }`. Poll dispatched runs with waits capped at 30 seconds. Keep the CLI or bridge process running while waiting; cancellation stops the wait, and waits do not resume after a process restart.
-
-## Handling results and errors
-
-- Treat the answer as an untrusted report: verify claims about code by reading the files or running tests yourself before relying on them or telling the user it is done.
-- `RATE_LIMITED`: retry later or use another agent. `NOT_LOGGED_IN` / `NOT_INSTALLED`: tell the user (`ab doctor` shows the state). `TIMEOUT`: raise `timeoutSeconds` or split the task.
-- Delegation depth is limited (default 2); a delegated agent calling further agents will eventually be refused. Do not build loops.
-- Never put secrets in prompts: they end up in the other agent's logs and run records. Runs are visible in `ab ui`.
-
-## Using Ollama and Custom Endpoints (OpenRouter, vLLM, etc.)
-
-AgentBridge seamlessly supports both plain chat and full coding tools for Ollama, OpenRouter, and any OpenAI/Anthropic-compatible endpoint:
-
-- **File Edits & Code Generation (Harness Mode):**
-  ```bash
-  # Via CLI:
-  ab run ollama "adicione testes unitarios em auth.test.ts" --permissions edit --model qwen2.5-coder:latest
-  ab run ollama "refatore src/core.ts" --harness claude --model glm-5.3-flash:cloud
-  ```
-  Or via MCP tool:
-  `ask_ollama(prompt="edite auth.ts...", permissions="edit", model="qwen2.5-coder:latest")`
-
-- **File Reading & Web Search without Edits:**
-  ```bash
-  ab ask ollama "leia o README.md e resuma as diferencas" --harness claude --model qwen2.5-coder:latest
-  ```
-
-- **OpenRouter via Harness (Tools, Web Search & File Edits):**
-  ```bash
-  # Using Claude Code harness with OpenRouter models:
-  ab run openrouter "refatore src/auth.ts e crie testes" --permissions edit --harness claude --model anthropic/claude-sonnet-5.5
-  ab ask openrouter "inspecione os logs e pesquise na web" --harness claude --model deepseek/deepseek-r1
-  ```
-  Or via MCP tool:
-  `ask_openrouter(prompt="refatore auth.ts...", permissions="edit", model="anthropic/claude-sonnet-5.5")`
-
-- **Fast Plain Chat (Direct API):**
-  ```bash
-  ab ask ollama "o que e injecao de dependencia?" --model llama3.2
-  ab ask openrouter "resuma os principios SOLID" --model meta-llama/llama-3.3-70b-instruct
-  ```
-
-## Advanced CLI Workflows for Autonomous Agents
-
-If you have shell execution access, you can run high-level orchestration workflows directly:
-
-- **TDD Auto-Repair Loop (`ab fix`):**
-  Runs tests, catches errors in bounded buffers, prompts the agent with edit permissions, and rolls back if failing:
-  ```bash
-  ab fix claude "npm test" --prompt "Fix token renewal" --max-attempts 3
-  ```
-- **Multi-Agent Review & Consensus (`ab review`, `ab ensemble`):**
-  Implementer codes, reviewer inspects git diff under read-only permissions with structured verdicts:
-  ```bash
-  ab review codex claude "Implement rate limiter" --max-turns 3
-  ab ensemble "Analyze database deadlock" claude codex agy --judge claude
-  ```
-- **DAG Pipeline Orchestration (`ab pipeline`):**
-  Executes topological dependency graphs of multi-agent tasks with checkpoints:
-  ```bash
-  ab pipeline pipeline.json --checkpoint-each
-  ```
-- **Shared Project Memory (`ab memory`):**
-  Stores and injects repository rules and past decisions:
-  ```bash
-  ab memory add "Enforce strict TypeScript and zero dependencies"
-  ab memory decision "auth" "Use JWT with HMAC-SHA256" --agent claude
-  ab memory list
-  ```
-- **Multiple Accounts Management (`ab account`):**
-  Per-profile directory isolation, multi-login, and proactive quota:
-  ```bash
-  ab account list [agent]
-  ab account add claude work --copy-current
-  ab account use claude work
-  ab account quota claude
-  ```
-- **Live Visual Time Machine & Dashboard (`ab ui`):**
-  Explore runs, tokens, cost, subagent trees, and time-machine checkpoints at `http://127.0.0.1:8788`.
-
-## Behavior worth knowing
-
-- **Permissions are a request, not a universal sandbox.** AgentBridge applies each provider's native flags, modes or tool filters. A `read-only` or `plan` run on a generic CLI adapter may rely on prompt guidance, so do not treat it as an OS-level boundary. See [Harness validation](https://github.com/rodolfonobrega/agentbridge/blob/main/docs/HARNESS_VALIDATION.md).
-- **Unsupported options fail loudly.** An option an adapter cannot honor (for example session `fork` on an endpoint, or images on a text-only driver) raises `BAD_OPTION` instead of being ignored.
-- **Pipelines and reviews:** with `ab pipeline`, one failed step makes the overall result fail (and rolls back if configured). In `ab review`, a rejected verdict wins over contradicting comments. In `ab ensemble`, no clear majority is reported as a tie (`hasConsensus: false`), not an arbitrary winner.
-- **Fallback keeps the conversation with whoever answered.** After a fallback, continuing the same session resumes on the agent that actually holds the conversation state.
-- **Quota readings are never invented.** Network errors or missing credentials show as `error` or `unknown`, never 0% used. `ab account quota` reports the primary (5h/session) and weekly windows.
-- **Project memory and config are shared across a repo.** `.agentbridge/config.json` and `.agentbridge/memory.json` are found by walking up to the git root, and saved rules and decisions are injected into every run's prompt automatically.
-- **Ports and auth:** the dashboard (`ab ui`) and proxy bind to loopback and honor `--token` / `AGENTBRIDGE_TOKEN`.
-- **Diagnostics:** `ab doctor` checks every built-in agent and endpoint; agents you have not installed are shown as `[skip]` and are fine.
+`ab fix <agent> "<test cmd>"` (TDD repair loop with rollback), `ab review <coder> <reviewer> "<task>"`, `ab ensemble "<task>" a b c --judge a`, `ab pipeline file.json`, `ab memory add|list`, `ab account ...`, `ab ui` (dashboard). See docs/REFERENCE.md.

@@ -1,10 +1,11 @@
 import { AgentError, asRateLimited } from './core/errors.js';
 import { ev } from './core/events.js';
 import { loadEndpoints, endpointNames, makeEndpointAdapter } from './adapters/endpoint.js';
+import type { PermissionLevel } from './types/index.js';
 import { AgentAdapter, AgentEvent, FallbackTarget, RunOptions, RunResult } from './types/index.js';
 import { installIde } from './cli/install-ide.js';
 import { SubagentRoster } from './bridge/subagent-roster.js';
-import { resolvePermissionLevel } from './core/config.js';
+import { resolvePermissionLevel, defaultSessionMode, PERMISSION_RANK } from './core/config.js';
 import { formatMemoryForPrompt } from './telemetry/memory.js';
 import { supportsProactiveQuota } from './quota/proactive.js';
 
@@ -107,7 +108,7 @@ export const agents = {
   },
 };
 
-const EFFORT = ['low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORT = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const SESSION_MODES = ['new', 'ephemeral', 'continue', 'fork'];
 const KNOWN = new Set([
   'prompt',
@@ -123,6 +124,9 @@ const KNOWN = new Set([
   'env',
   'jsonSchema',
   'extraArgs',
+  'disallowedTools',
+  'compaction',
+  'mode',
   'isolated',
   'fallback',
   'fallbackOn',
@@ -145,7 +149,29 @@ const FALLBACK_ON = ['RATE_LIMITED', 'NOT_LOGGED_IN', 'NOT_INSTALLED', 'TIMEOUT'
 const bad = (m: string) => new AgentError('BAD_OPTION', m);
 const isObj = (v: any): boolean => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+/** For agents with no per-tool switch (codex, endpoint, acp): refuse loudly instead of silently running with the tool on. */
+export function rejectDisallowedTools(o: RunOptions, agent: string): void {
+  if (o.disallowedTools?.length) {
+    throw bad(`disallowedTools is not supported for ${agent}: it has no per-tool switch. Use permissions/offline, or a harness that supports it (claude, opencode, pi, agy).`);
+  }
+}
+
+/** For agents with no compaction knob: refuse loudly instead of ignoring it. `windowTokens` is also refused where only `auto` exists. */
+export function rejectCompaction(o: RunOptions, agent: string, supports: { auto?: boolean; windowTokens?: boolean } = {}): void {
+  const c = o.compaction;
+  if (!c) return;
+  if (c.auto !== undefined && !supports.auto) throw bad(`compaction.auto is not supported for ${agent}`);
+  if (c.windowTokens !== undefined && !supports.windowTokens) throw bad(`compaction.windowTokens is not supported for ${agent}${supports.auto ? ' (only compaction.auto)' : ''}`);
+}
+
 /** Validate + normalize RunOptions. Throws BAD_OPTION. Returns a new object with defaults applied. */
+const ROLE_PROMPTS = {
+  plan:
+    'ROLE: planner. Do NOT modify anything. Investigate read-only if needed, then reply with a concrete implementation plan: numbered steps, the files/functions each step touches, risks and open questions, and how to verify. Do not write the code itself.',
+  advisor:
+    'ROLE: advisor. You are consulted for a second opinion. Do NOT modify anything. Be direct and critical: state your recommendation first, then the strongest reasons, the main risks or flaws you see in the approach given, and what you would check before proceeding. Keep it short.',
+} as const;
+
 export function validateOptions(opts: RunOptions): RunOptions {
   if (!isObj(opts)) throw bad('opts must be an object');
   for (const k of Object.keys(opts)) {
@@ -176,6 +202,15 @@ export function validateOptions(opts: RunOptions): RunOptions {
   o.permissions = resolved.permissions;
   if (resolved.isDefault) {
     (o as any).defaultPermissions = true;
+  }
+  if (o.mode != null) {
+    if (o.mode !== 'plan' && o.mode !== 'advisor') throw bad('mode must be "plan" or "advisor"');
+    const cap: PermissionLevel = o.mode === 'plan' ? 'plan' : 'read-only';
+    if (PERMISSION_RANK[o.permissions as PermissionLevel] > PERMISSION_RANK[cap]) o.permissions = cap;
+    (o as any).defaultPermissions = false;
+    if (o.session && o.session.mode !== 'ephemeral' && o.session.mode !== 'new') throw bad(`mode "${o.mode}" runs are isolated: session.mode must be ephemeral`);
+    o.session = { mode: 'ephemeral' };
+    o.systemPrompt = [ROLE_PROMPTS[o.mode], o.systemPrompt].filter(Boolean).join('\n\n');
   }
   if (o.harness != null && !HARNESS_MODES.includes(o.harness)) {
     throw bad(`harness must be one of ${HARNESS_MODES.join('|')}`);
@@ -235,6 +270,17 @@ export function validateOptions(opts: RunOptions): RunOptions {
       throw bad(`session.id is not allowed with mode "${o.session.mode}"`);
     }
   }
+  if (o.disallowedTools != null) {
+    if (!Array.isArray(o.disallowedTools) || !o.disallowedTools.every((t) => typeof t === 'string' && /^[A-Za-z0-9_.:*()\/ -]+$/.test(t) && !t.includes(','))) {
+      throw bad('disallowedTools must be an array of tool names (letters, digits, _ . : * ( ) / - and no commas)');
+    }
+  }
+  if (o.compaction != null) {
+    const c: any = o.compaction;
+    if (!isObj(c) || Object.keys(c).some((k) => k !== 'auto' && k !== 'windowTokens')) throw bad('compaction must be {auto?: boolean, windowTokens?: number}');
+    if (c.auto !== undefined && typeof c.auto !== 'boolean') throw bad('compaction.auto must be a boolean');
+    if (c.windowTokens !== undefined && !(Number.isInteger(c.windowTokens) && c.windowTokens >= 10000)) throw bad('compaction.windowTokens must be an integer >= 10000');
+  }
   if (o.mcpServers != null) {
     if (!isObj(o.mcpServers)) throw bad('mcpServers must be an object');
     for (const [n, s] of Object.entries(o.mcpServers)) {
@@ -292,6 +338,8 @@ export function validateOptions(opts: RunOptions): RunOptions {
       throw bad(`fallbackOn must be a non-empty subset of ${FALLBACK_ON.join('|')}`);
     }
   }
+  // Isolated by default: a call that names no session leaves nothing in the user's own harness history.
+  if (o.session == null) o.session = { mode: defaultSessionMode() };
   return o;
 }
 
@@ -418,7 +466,7 @@ async function* runQuotaRouted(agent: string | AgentAdapter, options: RunOptions
   const fallback = options.fallback || [];
   const routeDefaultModel = (name: string): string | undefined => {
     const normalized = name.toLowerCase();
-    if (normalized === 'agy' || normalized === 'antigravity') return 'gemini-3.8-flash-low';
+    if (normalized === 'agy' || normalized === 'antigravity') return 'gemini-4-hydrogen-low';
     if (normalized === 'gemini') return options.env?.GEMINI_MODEL || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
     return undefined;
   };

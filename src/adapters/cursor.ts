@@ -3,7 +3,7 @@
 
 import { cliJsonLinesAdapter } from './cli-json-lines.js'
 
-const MODELS = ['auto', 'gpt-5.3-codex', 'claude-opus-4-8-thinking-high-fast', 'grok-4.7']
+const MODELS = ['auto', 'gpt-6-luna', 'claude-opus-5-5-thinking-high-fast', 'grok-4.7']
 
 const adapter = cliJsonLinesAdapter({
   name: 'cursor',

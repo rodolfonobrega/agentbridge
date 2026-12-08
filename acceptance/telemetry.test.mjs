@@ -68,7 +68,7 @@ writeFileSync(path.join(fx, 'note.txt'), 'The lighthouse keeper is called Ottoli
 test('real claude + codex concurrently: per-run stats, exact context, global total, persisted', { timeout: 280000 }, async () => {
   const seen = [];
   const claudeRun = (async () => {
-    const it = runWithTelemetry('claude', { prompt: 'Use the Read tool to read note.txt in the current directory, then reply with just the keeper name.', cwd: fx, timeoutMs: 200000 });
+    const it = runWithTelemetry('claude', { prompt: 'Use the Read tool to read note.txt in the current directory, then reply with just the keeper name.', cwd: fx, session: { mode: 'new' }, timeoutMs: 200000 });
     let midStatus = null, r;
     for (;;) {
       const { value, done } = await it.next();
@@ -77,7 +77,7 @@ test('real claude + codex concurrently: per-run stats, exact context, global tot
     }
     seen.push(midStatus); return r;
   })();
-  const codexRun = askWithTelemetry('codex', { prompt: 'Reply with exactly: PONG', cwd: fx, timeoutMs: 200000 });
+  const codexRun = askWithTelemetry('codex', { prompt: 'Reply with exactly: PONG', cwd: fx, session: { mode: 'new' }, timeoutMs: 200000 });
   const [c, x] = await Promise.all([claudeRun, codexRun]);
   assert.match(c.text, /Ottoline/i);
   assert.ok(['active', 'idle'].includes(seen[0]), `mid-run status was ${seen[0]}`);
@@ -124,7 +124,7 @@ test('stats: global has no summed-window pct; maxPct + per-agent pct instead', (
 });
 
 test('real opencode run: exact context via `opencode export`, model resolved, stats row', { timeout: 200000 }, async () => {
-  let r; for (let i = 0; i < 2 && !r; i++) { try { r = await askWithTelemetry('opencode', { prompt: 'Reply with exactly: PING', cwd: fx, timeoutMs: 120000 }); } catch (e) { if (i) throw e; } }
+  let r; for (let i = 0; i < 2 && !r; i++) { try { r = await askWithTelemetry('opencode', { prompt: 'Reply with exactly: PING', cwd: fx, session: { mode: 'new' }, timeoutMs: 120000 }); } catch (e) { if (i) throw e; } }
   const c = contextOf(r.sessionId, { agent: 'opencode' });
   assert.ok(c.tokens > 0 && c.exact && c.source === 'opencode-export', JSON.stringify(c));
   const row = stats({}).sessions.find((z) => z.sessionId === r.sessionId);
@@ -132,7 +132,7 @@ test('real opencode run: exact context via `opencode export`, model resolved, st
 });
 
 test('codex model resolved from session file (adapter says "default")', { timeout: 200000 }, async () => {
-  const r = await askWithTelemetry('codex', { prompt: 'Reply with exactly: OK', cwd: fx, timeoutMs: 150000 });
+  const r = await askWithTelemetry('codex', { prompt: 'Reply with exactly: OK', cwd: fx, session: { mode: 'new' }, timeoutMs: 150000 });
   const c = contextOf(r.sessionId, { agent: 'codex' });
   assert.ok(c.model && c.model !== 'default', `model=${c.model}`);
 });

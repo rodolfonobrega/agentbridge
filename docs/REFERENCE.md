@@ -984,7 +984,7 @@ Cursor, Grok, Devin, OpenCode, Pi, Ollama, and custom endpoints currently have n
 
 ```bash
 ab run claude "Review and implement this change" --model sonnet --min-remaining-percent 30 \
-  --fallback 'agy@15:gemini-3.8-flash-low,codex@20,ollama:qwen2.5-coder:14b'
+  --fallback 'agy@15:gemini-4-hydrogen-low,codex@20,ollama:qwen2.5-coder:14b'
 ```
 
 The primary needs at least 30% remaining; AGY and Codex use their own explicit thresholds. Ollama is an ungated explicit fallback. Thresholds are inclusive, and percentages are compared without rounding. A known exhausted secondary window blocks a route. `--wait-for-quota` waits for a measured reset and defaults the primary threshold to 20%; `--max-quota-wait` bounds the wait. A waiting run is not a durable scheduled job and does not resume after its CLI or bridge process restarts.
@@ -999,7 +999,7 @@ dispatch_claude({
   model: "sonnet",
   permissions: "edit",
   fallback: [
-    { agent: "agy", model: "gemini-3.8-flash-low", minRemainingPercent: 15 },
+    { agent: "agy", model: "gemini-4-hydrogen-low", minRemainingPercent: 15 },
     { agent: "codex", minRemainingPercent: 20 },
     { agent: "ollama", model: "qwen2.5-coder:14b" },
   ],
@@ -1034,7 +1034,7 @@ AgentBridge supports an extended roster of modern AI agents and protocols. Curre
 
 | Provider | Identifier | Command | Supported Models |
 |---|---|---|---|
-| **Cursor CLI** | `cursor` | `cursor-agent --print ...` | `auto`, `gpt-5.3-codex`, `claude-opus-4-8-thinking-high-fast`, `grok-4.7` |
+| **Cursor CLI** | `cursor` | `cursor-agent --print ...` | `auto`, `gpt-6-luna`, `claude-opus-5-5-thinking-high-fast`, `grok-4.7` |
 | **xAI Grok** | `grok` | `grok ...` | `grok-4.7`, `grok-4`, `grok-3` |
 | **Google Gemini CLI** | `gemini` | `gemini ...` | `gemini-3.5-flash`, `gemini-3-pro-preview`, `gemini-3.1-flash-lite`, `gemini-2.5-flash`, `gemini-2.5-pro` |
 | **Devin CLI** | `devin` | `devin --permission-mode normal\|dangerous -p -- <prompt>` | `devin-default` (used when no `--model` is given; `default` is also listed) |
@@ -1084,7 +1084,7 @@ import { ask, mcpConfigFor } from '@rodolfonobrega/agentbridge';
 
 await ask('claude', {
   prompt: 'Use ask_codex to ask codex for a haiku about Node.js, then show me its answer.',
-  mcpServers: mcpConfigFor('claude', { depth: 0, maxDepth: 2, permissions: 'read-only', models: { codex: 'gpt-5.6-luna' } }),
+  mcpServers: mcpConfigFor('claude', { depth: 0, maxDepth: 2, permissions: 'read-only', models: { codex: 'gpt-6-luna' } }),
 });
 ```
 
@@ -1108,7 +1108,7 @@ Run records live in `~/.agentbridge/runs` (override with `AGENTBRIDGE_HOME`).
 
 ```bash
 ab ask pi "Explain src/core/spawn.ts" --model ollama/glm-5.3-flash:cloud
-ab ask pi "Review this" --model anthropic/claude-sonnet-4 --effort high   # effort maps to pi's --thinking level
+ab ask pi "Review this" --model anthropic/claude-sonnet-5-5 --effort high   # effort maps to pi's --thinking level
 ```
 
 - **Configuration** is read from `PI_CODING_AGENT_DIR` (default `~/.pi/agent`: `models.json`, `auth.json`). Every run gets a private copy of that directory with the MCP servers and settings agentbridge needs; it is deleted afterwards. Set `PI_BIN` if `pi` is not on PATH.
@@ -1141,8 +1141,8 @@ r.fallback // { used: 'codex', attempts: [{ agent: 'claude', code: 'RATE_LIMITED
 `agy` is driven in headless mode (`--input-format stream-json --output-format stream-json`) with the same options as the other agents:
 
 ```bash
-ab ask agy "Explain src/core/spawn.ts" --model gemini-3.8-flash-low
-ab ask agy "Review this" --model gemini-3.8-flash --effort high    # base model + effort
+ab ask agy "Explain src/core/spawn.ts" --model gemini-4-hydrogen-low
+ab ask agy "Review this" --model gemini-4-hydrogen --effort high    # base model + effort
 agy models                                                         # lists the available models (Gemini, Claude, GPT-OSS)
 ```
 
@@ -1150,7 +1150,7 @@ Things worth knowing (details and evidence in `acceptance/ADAPTER_NOTES.md`):
 
 - **Permissions are enforced by agentbridge.** agy itself has no flag that stops file writes (even `--mode plan` and `--sandbox` do not), so every run gets a private, throw-away HOME with deny rules: `read-only` and `plan` allow no file writes and no commands; `edit` allows file writes but no commands; `full` allows everything. Your own global agy settings, hooks and MCP servers are never touched or used, and your agy login keeps working because it is not stored under HOME. **Project-level config is a different story:** agy starts the MCP servers in `<cwd>/.agents/mcp_config.json` (and reads `.agents/hooks.json`) before any rule applies, so a non-`full` run is **refused** (`BAD_OPTION`) in a directory that has one, and `edit` cannot create it.
 - **Sessions** are shared between runs through a persistent store (`<AGENTBRIDGE_HOME>/agy-store`), so `continue` works across processes. `fork` is **not supported** (agy rejects copied conversations) and throws `BAD_OPTION`; `handoff()` and `compact()` therefore summarize an agy session by appending the summary request to it.
-- **Models:** a slug ending in `-low`, `-medium` or `-high` already includes its effort. Use the base slug (`gemini-3.8-flash`) together with `effort`, or the suffixed slug alone; combining them throws `BAD_OPTION`.
+- **Models:** run `ab models agy` for the real list (today: `gemini-4-{neon,carbon,hydrogen}-{low,medium,high[,xhigh]}`, `gemini-pro-orchestrator[-neon|-argon]`, `claude-{opus,sonnet}-5-5-{low,medium,high}`). A slug ending in `-low`, `-medium`, `-high` or `-xhigh` already includes its effort. Use the base slug (`gemini-4-hydrogen`) together with `effort`, or the suffixed slug alone; combining them throws `BAD_OPTION`. The short names `neon`, `carbon` and `hydrogen` expand to `gemini-4-<name>`, so `--model hydrogen --effort medium` equals `--model gemini-4-hydrogen-medium`. The default is `gemini-4-hydrogen-low`.
 - `systemPrompt` is delivered through agy's global rules file (`GEMINI.md`) inside the private home, which the model obeys reliably (a prefix in the user message did not). `jsonSchema` is native.
 - agy can be a caller too: it reaches the bridge's `ask_*` tools, and the other agents can call `ask_agy`.
 - Open items: URL reads are not denied in `read-only` (as with the other agents' web tools), and subagent activity inside agy emits no tool events.
@@ -1388,7 +1388,7 @@ const res = await openai.chat.completions.create({ model: 'claude/haiku', messag
 // Anthropic SDK
 import Anthropic from '@anthropic-ai/sdk';
 const anthropic = new Anthropic({ baseURL: 'http://127.0.0.1:8787', apiKey: 'SECRET-or-anything' });
-const msg = await anthropic.messages.create({ model: 'codex/gpt-5.6-luna', max_tokens: 256, messages: [{ role: 'user', content: 'Hello' }] });
+const msg = await anthropic.messages.create({ model: 'codex/gpt-6-luna', max_tokens: 256, messages: [{ role: 'user', content: 'Hello' }] });
 ```
 
 Programmatic start: `import { startProxy } from '@rodolfonobrega/agentbridge'; const p = await startProxy({ port: 0 });`

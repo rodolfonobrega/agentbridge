@@ -30,7 +30,7 @@ test('new providers can be lazy-loaded via agents.get and properties', T, async 
 test('new providers expose supported models', T, async () => {
   const cursorModels = await agents.models('cursor');
   assert.ok(cursorModels.includes('auto'));
-  assert.ok(cursorModels.includes('gpt-5.3-codex'));
+  assert.ok(cursorModels.includes('gpt-6-luna'));
 
   const grokModels = await agents.models('grok');
   assert.ok(grokModels.includes('grok-4.7'));

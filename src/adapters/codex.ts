@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnProc } from '../core/spawn.js';
 import { AgentError } from '../core/errors.js';
 import { ev, parseJsonLine } from '../core/events.js';
-import { validateOptions } from '../index.js';
+import { validateOptions, rejectDisallowedTools, rejectCompaction } from '../index.js';
 import { AgentAdapter, AgentEvent, RunResult } from '../types/index.js';
 import { LruMap } from '../core/lru.js';
 import { codexDaemonPool } from './codex-daemon.js';
@@ -14,7 +14,7 @@ export { codexDaemonPool };
 
 const codexHome = (env?: NodeJS.ProcessEnv): string => env?.CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex');
 const toml = (v: any): string => JSON.stringify(v);
-const EFFORT: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', max: 'xhigh' };
+const EFFORT: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max', ultra: 'ultra' }; // gpt-6.x: max/ultra are native levels (luna: up to max)
 const SANDBOX: Record<string, string> = { 'read-only': 'read-only', plan: 'read-only', edit: 'workspace-write', full: 'danger-full-access' };
 const PLAN_NOTE = 'PLAN MODE: do not modify any files or run state-changing commands. Only analyze and reply with a plan.';
 
@@ -144,6 +144,8 @@ function buildArgs(o: any, schemaFile?: string, claim: { id?: string } = {}, ima
   if (mode === 'ephemeral') a.push('--ephemeral');
   if (o.model) a.push('-m', o.model);
   if (o.effort) a.push('-c', `model_reasoning_effort=${toml(EFFORT[o.effort])}`);
+  if (o.compaction?.windowTokens) a.push('-c', `model_auto_compact_token_limit=${o.compaction.windowTokens}`);
+  else if (o.compaction?.auto === false) a.push('-c', 'model_auto_compact_token_limit=2000000000'); // codex has no off switch: a limit above any window
   const sb = SANDBOX[o.permissions];
   if (o.yolo) {
     if (fresh) a.push('-C', path.resolve(o.cwd || process.cwd()));
@@ -218,6 +220,8 @@ const adapter: AgentAdapter = {
     if (writableRoots != null && !(Array.isArray(writableRoots) && writableRoots.every((x: any) => typeof x === 'string')))
       throw bad('writableRoots must be string[]');
     const o = validateOptions(base);
+    rejectDisallowedTools(o, 'codex');
+    if (opts?.transport === 'app-server' || opts?.appServer === true) rejectCompaction(o, 'codex app-server');
     (o as any).writableRoots = writableRoots;
     const t0 = Date.now();
     if (opts?.transport === 'app-server' || opts?.appServer === true) {

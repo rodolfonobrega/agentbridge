@@ -19,7 +19,7 @@ import path from 'node:path';
 import { spawnProc, runCollect, resolveBinary, ProcessHandle } from '../core/spawn.js';
 import { AgentError, looksRateLimited, retryAfterMs } from '../core/errors.js';
 import { ev, parseJsonLine } from '../core/events.js';
-import { validateOptions } from '../index.js';
+import { validateOptions, rejectCompaction } from '../index.js';
 import { home } from '../bridge/runs.js';
 import { extractJson, schemaSuffix, validate as validateSchema } from '../extras/schema.js';
 import { linkResource, unlinkResource } from '../core/shared-resources.js';
@@ -372,6 +372,7 @@ const adapter: AgentAdapter = {
       throw bad(`effort must be one of ${EFFORTS.join('|')}`);
     }
     const perms = (o as any).defaultPermissions ? 'read-only' : o.permissions || 'read-only';
+    rejectCompaction(o, 'pi', { auto: true });
     const sess = o.session || { mode: 'new' };
     for (const a of o.extraArgs || []) {
       if (OWNED_FLAGS.test(a)) {
@@ -436,6 +437,7 @@ const adapter: AgentAdapter = {
         extraSettings: {
           retry: { enabled: true, maxRetries: 1, baseDelayMs: 1000, maxAgentDelayMs: 5000 },
           enableInstallTelemetry: false,
+          ...(o.compaction?.auto !== undefined ? { compaction: { enabled: o.compaction.auto } } : {}),
         },
       });
       try {
@@ -465,7 +467,10 @@ const adapter: AgentAdapter = {
           if (resolved) args.push('--model', resolved);
         }
         if (o.effort) args.push('--thinking', o.effort);
-        if (DENY[perms]?.length) args.push('--exclude-tools', DENY[perms].join(','));
+        {
+          const denied = [...new Set([...(DENY[perms] || []), ...(o.disallowedTools || [])])];
+          if (denied.length) args.push('--exclude-tools', denied.join(','));
+        }
         args.push(...sessionArgs);
         if (o.extraArgs) args.push(...o.extraArgs);
         return spawnProc(bin, args, {

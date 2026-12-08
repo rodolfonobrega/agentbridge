@@ -17,7 +17,7 @@ import path from 'node:path';
 import { spawnProc, runCollect, resolveBinary, ProcessHandle } from '../core/spawn.js';
 import { AgentError } from '../core/errors.js';
 import { ev, parseJsonLine } from '../core/events.js';
-import { validateOptions } from '../index.js';
+import { validateOptions, rejectCompaction } from '../index.js';
 import { home } from '../bridge/runs.js';
 import { AgentAdapter, AgentEvent, RunResult } from '../types/index.js';
 
@@ -25,15 +25,28 @@ const NAME = 'agy';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHARED = ['conversations', 'brain', 'annotations'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+// Used only when `agy models` cannot be run. Real list: gemini-4-{neon,carbon,hydrogen}-{low,medium,high[,xhigh]},
+// gemini-pro-orchestrator[-neon|-argon], claude-{opus,sonnet}-5-5-{low,medium,high}. Always prefer `ab models agy`.
 const FALLBACK_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.7-flash',
-  'gemini-3.6-flash',
-  'gemini-3.1-pro',
+  'gemini-4-hydrogen',
+  'gemini-4-carbon',
+  'gemini-4-neon',
+  'gemini-4-hydrogen-low',
+  'gemini-4-hydrogen-medium',
+  'gemini-4-hydrogen-high',
+  'gemini-4-hydrogen-xhigh',
+  'gemini-pro-orchestrator',
   'claude-opus-5-5',
   'claude-sonnet-5-5',
-  'gpt-oss-120b',
 ];
+const EFFORT_SUFFIX = /-(low|medium|high|xhigh)$/;
+
+/** Accept short names: "hydrogen", "hydrogen-medium" -> "gemini-4-hydrogen[-medium]". Anything else is passed through. */
+export function resolveModel(m?: string): string | undefined {
+  if (!m) return m;
+  const g = m.trim().toLowerCase().match(/^(?:gemini-4-)?(neon|carbon|hydrogen)(-(?:low|medium|high|xhigh))?$/);
+  return g ? `gemini-4-${g[1]}${g[2] || ''}` : m;
+}
 const AUTH_RE =
   /authentication required|not (logged|signed) in|please (log|sign) in|unauthenticated|auth(entication)? (failed|error)|credentials? (expired|invalid)/i;
 const OPTION_RE =
@@ -108,9 +121,10 @@ function latestSessionFor(env: NodeJS.ProcessEnv, cwd: string): string | undefin
   return best?.id;
 }
 
-export function settingsFor(permissions: string, mcpNames: string[] = [], offline = false): any {
+export function settingsFor(permissions: string, mcpNames: string[] = [], offline = false, disallowed: string[] = []): any {
   const allow = mcpNames.map((n) => `mcp(${n}/*)`);
-  const deny =
+  const extraDeny = disallowed.map((t) => (/\(.*\)$/.test(t) ? t : `${t}(*)`));
+  const deny0 =
     permissions === 'full' && !offline
       ? []
       : [
@@ -119,6 +133,7 @@ export function settingsFor(permissions: string, mcpNames: string[] = [], offlin
           ...(offline ? ['execute_url(*)'] : []),
           ...(permissions === 'edit' ? ['write_file(.agents/)'] : permissions === 'full' ? [] : ['write_file(*)']),
         ];
+  const deny = [...new Set([...deny0, ...extraDeny])];
   return { permissions: { ...(allow.length ? { allow } : {}), ...(deny.length ? { deny } : {}) } };
 }
 
@@ -226,7 +241,7 @@ const adapter: AgentAdapter = {
         const slug = line.split('\t')[0].trim();
         if (!/^[a-z][a-z0-9.-]*$/.test(slug) || slug === 'fetching') continue;
         all.push(slug);
-        const b = slug.replace(/-(low|medium|high)$/, '');
+        const b = slug.replace(EFFORT_SUFFIX, '');
         if (b !== slug) base.add(b);
       }
       return all.length ? [...new Set([...base, ...all])] : FALLBACK_MODELS;
@@ -236,6 +251,7 @@ const adapter: AgentAdapter = {
   },
   async *run(opts: any): AsyncGenerator<AgentEvent, RunResult, void> {
     const o = validateOptions(opts);
+      rejectCompaction(o, 'agy');
     if (o.isolated === false)
       throw bad('agy always runs in an isolated home (that is how permissions are enforced); isolated:false is not supported');
     if (o.effort != null && !(EFFORTS as readonly string[]).includes(o.effort))
@@ -246,9 +262,10 @@ const adapter: AgentAdapter = {
       throw bad(
         'agy cannot fork a conversation (verified: a copied conversation is rejected as "trajectory not found"); use mode "new" with a handoff, or "continue"'
       );
-    if (o.model && o.effort && /-(low|medium|high)$/.test(o.model))
+    const model = resolveModel(o.model);
+    if (model && o.effort && EFFORT_SUFFIX.test(model))
       throw bad(
-        `model "${o.model}" already encodes its effort; pass the base model "${o.model.replace(/-(low|medium|high)$/, '')}" together with effort, or drop effort`
+        `model "${model}" already encodes its effort; pass the base model "${model.replace(EFFORT_SUFFIX, '')}" together with effort (e.g. model "gemini-4-hydrogen" + effort "medium"), or drop effort`
       );
     if (perms !== 'full' && (o.extraArgs || []).some((a: string) => ROOT_FLAGS.test(a)))
       throw bad(`extraArgs may not change the permission mode, workspace roots, agent or project when permissions is "${perms}"`);
@@ -296,13 +313,17 @@ const adapter: AgentAdapter = {
       );
       hm = makeHome({
         env,
-        settings: settingsFor(perms, mcpNames, !!o.offline),
+        settings: settingsFor(perms, mcpNames, !!o.offline, [
+          // workspace skills are loaded by agy itself (it lists them, then read_file()s the SKILL.md): deny the read unless skills:true
+          ...((o as any).skills === true ? [] : ['read_file(.agents/skills/)', 'read_file(.claude/skills/)']),
+          ...(o.disallowedTools || []),
+        ]),
         mcpServers,
         shared: sess.mode !== 'ephemeral',
         rules: o.systemPrompt,
       });
       const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--disable-slash-commands'];
-      if (o.model) args.push('--model', o.model);
+      if (model) args.push('--model', model);
       if (o.effort) args.push('--effort', o.effort);
       if (perms === 'plan') args.push('--mode', 'plan');
       if (perms === 'full') args.push('--dangerously-skip-permissions');
@@ -373,7 +394,8 @@ const adapter: AgentAdapter = {
         const msg = errText || `agy exited ${r.exitCode}${res?.status ? ` (status ${res.status})` : ''}`;
         yield ev.error(msg) as any;
         const code = AUTH_RE.test(msg) ? 'NOT_LOGGED_IN' : OPTION_RE.test(msg) ? 'BAD_OPTION' : 'AGENT_FAILED';
-        throw new AgentError(code, msg.slice(0, 1500), { agent: NAME, exitCode: r.exitCode, stderr: r.stderr });
+        const hint = code === 'BAD_OPTION' && /model|effort/i.test(msg) ? ' Hint: run `ab models agy` for valid ids; effort goes with a base model (gemini-4-hydrogen + effort medium) or is baked into the id (gemini-4-hydrogen-medium).' : '';
+        throw new AgentError(code, (msg + hint).slice(0, 1500), { agent: NAME, exitCode: r.exitCode, stderr: r.stderr });
       }
       const sessionId = res.conversation_id || init?.conversation_id;
       if (resumeId && sessionId !== resumeId)

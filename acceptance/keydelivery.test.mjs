@@ -135,7 +135,7 @@ test('N1 (round 8): codex HTTP transport — real end-to-end delegation, key vis
   })();
   let r, error = null;
   try {
-    r = await runAsSubagent({ caller: 'codex', callee: 'claude', task: 'reply with exactly OK', model: 'gpt-5.6-luna', calleeModel: 'haiku', cwd: dir(), timeoutMs: 100000, attestKey: key });
+    r = await runAsSubagent({ caller: 'codex', callee: 'claude', task: 'reply with exactly OK', model: 'gpt-6-luna', calleeModel: 'haiku', cwd: dir(), timeoutMs: 100000, attestKey: key });
   } catch (e) { error = e; }
   stop = true; await scanner;
   if (!diskHit) { const hits = await scanTempFor(key, since); if (hits.length) diskHit = hits[0]; } // final pass after exit
@@ -148,7 +148,7 @@ test('N1 (round 8): codex HTTP transport — real end-to-end delegation, key vis
 });
 
 test('N1 (round 7): opencode — real adapter-mediated spawn never leaks the key to disk, and inheritance works', T, async () => {
-  const r = await liveLeakCheck(opencode, 'opencode-go/glm-5.3-flash');
+  const r = await liveLeakCheck(opencode, 'opencode/deepseek-v4.1-flash-free');
   assert.equal(r.error, null, r.error?.message);
   assert.ok(r.probeSpawned, 'opencode must actually spawn the probe MCP subprocess');
   assert.equal(r.diskHit, null, `key must never be found on disk (found in ${r.diskHit})`);

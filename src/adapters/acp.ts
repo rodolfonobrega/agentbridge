@@ -5,7 +5,7 @@
 import { spawnProc } from '../core/spawn.js';
 import { AgentError } from '../core/errors.js';
 import { ev, parseJsonLine } from '../core/events.js';
-import { validateOptions } from '../index.js';
+import { validateOptions, rejectCompaction, rejectDisallowedTools } from '../index.js';
 import { AgentAdapter, AgentEvent, RunResult } from '../types/index.js';
 
 export interface AcpAdapterOptions {
@@ -26,6 +26,8 @@ export function makeAcpAdapter(config: AcpAdapterOptions = {}): AgentAdapter {
     },
     async *run(opts: any): AsyncGenerator<AgentEvent, RunResult, void> {
       const o = validateOptions(opts);
+      rejectDisallowedTools(o, 'acp');
+      rejectCompaction(o, 'acp');
       const t0 = Date.now();
       const env: NodeJS.ProcessEnv = { ...process.env, ...(o.env || {}) };
 

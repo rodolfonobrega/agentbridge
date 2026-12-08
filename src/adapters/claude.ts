@@ -95,13 +95,11 @@ function buildArgs(o: any, mcpFile?: string, resumeId?: string): string[] {
   switch (o.permissions) {
     case 'edit':
       a.push('--permission-mode', 'acceptEdits');
-      if (o.offline) a.push('--disallowed-tools', 'WebFetch,WebSearch');
       allowedToolsStr = [readTools, 'Edit,Write', ...mcpTools].join(',');
       break;
     case 'full':
       a.push('--permission-mode', 'bypassPermissions');
       if (o.dangerouslySkipPermissions === true) a.push('--dangerously-skip-permissions');
-      if (o.offline) a.push('--disallowed-tools', 'WebFetch,WebSearch');
       if (mcpTools.length) allowedToolsStr = ['*', ...mcpTools].join(',');
       break;
     case 'plan':
@@ -114,6 +112,10 @@ function buildArgs(o: any, mcpFile?: string, resumeId?: string): string[] {
   }
   if (allowedToolsStr) {
     a.push('--allowedTools', allowedToolsStr);
+  }
+  {
+    const denied = [...((o.permissions === 'edit' || o.permissions === 'full') && o.offline ? ['WebFetch', 'WebSearch'] : []), ...(o.disallowedTools || [])];
+    if (denied.length) a.push('--disallowed-tools', [...new Set(denied)].join(','));
   }
   if (o.systemPrompt) a.push('--system-prompt', o.systemPrompt);
   if (mcpFile) {
@@ -217,6 +219,8 @@ const adapter: AgentAdapter = {
         env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = '1';
         env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
       }
+      if (o.compaction?.auto === false) env.DISABLE_AUTO_COMPACT = '1';
+      if (o.compaction?.windowTokens) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(o.compaction.windowTokens);
       if (o.env?.ANTHROPIC_API_KEY !== undefined) {
         env.ANTHROPIC_API_KEY = o.env.ANTHROPIC_API_KEY;
       } else {

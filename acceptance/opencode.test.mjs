@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import oc, { makeRedactor } from '../dist/adapters/opencode.js';
 import { ask, run } from '../dist/index.js';
 
-const CANDS = [process.env.OC_TEST_MODEL, 'opencode-go/deepseek-v4-flash', 'opencode-go/mimo-v2.5', 'opencode/gpt-5-nano', 'opencode/gpt-5.4-nano', 'opencode/big-pickle', 'opencode/claude-haiku-4-5'].filter(Boolean);
+const CANDS = [process.env.OC_TEST_MODEL, 'opencode/deepseek-v4.1-flash-free'].filter(Boolean);
 let MODEL, WHY = 'no probe run';
 const cwd = mkdtempSync(path.join(os.tmpdir(), 'oc-accept-'));
 const oco = (args, extra = {}) => spawnSync('opencode', args, { encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 1e8, cwd, ...extra }).stdout || '';
@@ -57,12 +57,12 @@ test('BAD_OPTION: effort unsupported by model / unknown model / bad session', as
 });
 
 test('timeoutMs -> TIMEOUT', async () => {
-  await assert.rejects(ask(oc, { prompt: 'hi', model: 'opencode-go/glm-5.3-flash', timeoutMs: 1, cwd }), { code: 'TIMEOUT' });
+  await assert.rejects(ask(oc, { prompt: 'hi', model: 'opencode/deepseek-v4.1-flash-free', timeoutMs: 1, cwd }), { code: 'TIMEOUT' });
 });
 
 test('signal -> ABORTED', async () => {
   const ac = new AbortController(); setTimeout(() => ac.abort(), 400);
-  await assert.rejects(ask(oc, { prompt: 'hi', model: 'opencode/gpt-5-nano', signal: ac.signal, cwd, timeoutMs: 60000 }), { code: 'ABORTED' });
+  await assert.rejects(ask(oc, { prompt: 'hi', model: CANDS[0] || 'opencode/deepseek-v4.1-flash-free', signal: ac.signal, cwd, timeoutMs: 60000 }), { code: 'ABORTED' });
 });
 
 test('model + streaming events + usage + Result shape', async (t) => {

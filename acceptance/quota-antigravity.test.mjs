@@ -29,7 +29,7 @@ const fixture = (gemini = { five: 18, weekly: 27 }, claude = { five: 62, weekly:
 });
 
 test('AGY quota maps known model families to 5h and weekly pools', async () => {
-  const gemini = await queryAntigravityQuota({ model: 'gemini-3.8-flash-high', fixture: fixture() });
+  const gemini = await queryAntigravityQuota({ model: 'gemini-4-hydrogen-high', fixture: fixture() });
   assert.equal(gemini.usedPercent, 18);
   assert.equal(gemini.secondaryPercent, 27);
   assert.equal(gemini.windowMinutes, 300);
@@ -57,7 +57,7 @@ test('unknown model and malformed quota are conservative unknowns', async () => 
 
   const invalid = fixture();
   invalid.command.data.groups[0].buckets[0].remaining_fraction = 1.1;
-  const malformed = await queryAntigravityQuota({ model: 'gemini-3.8-flash-low', fixture: invalid });
+  const malformed = await queryAntigravityQuota({ model: 'gemini-4-hydrogen-low', fixture: invalid });
   assert.equal(malformed.status, 'unknown');
   assert.equal(malformed.usedPercent, null);
 });
@@ -71,11 +71,11 @@ test('AGY weekly exhaustion blocks even when the 5h bucket is healthy', async ()
 });
 
 test('AGY threshold comparison preserves fractions and blocks at the exact boundary', async () => {
-  const below = await queryAntigravityQuota({ model: 'gemini-3.8-flash-low', thresholdPercent: 20, fixture: fixture({ five: 19.6, weekly: 0 }) });
+  const below = await queryAntigravityQuota({ model: 'gemini-4-hydrogen-low', thresholdPercent: 20, fixture: fixture({ five: 19.6, weekly: 0 }) });
   assert.equal(below.usedPercent, 19.6);
   assert.equal(below.okToProceed, true);
 
-  const at = await queryAntigravityQuota({ model: 'gemini-3.8-flash-low', thresholdPercent: 20, fixture: fixture({ five: 20, weekly: 0 }) });
+  const at = await queryAntigravityQuota({ model: 'gemini-4-hydrogen-low', thresholdPercent: 20, fixture: fixture({ five: 20, weekly: 0 }) });
   assert.equal(at.usedPercent, 20);
   assert.equal(at.okToProceed, false);
 });
@@ -107,7 +107,7 @@ function fakeAgy(t, { version = '1.2.16', usage = fixture(), delayMs = 0, stderr
 }
 
 test('native quota reader checks supported version before querying read-only usage', async (t) => {
-  const options = { model: 'gemini-3.8-flash-high', env: fakeAgy(t, { usePath: true }) };
+  const options = { model: 'gemini-4-hydrogen-high', env: fakeAgy(t, { usePath: true }) };
   const status = await queryAntigravityQuota(options);
   assert.equal(status.status, 'ok');
   assert.equal(status.source, 'live');
@@ -122,20 +122,20 @@ test('AGY adapter treats explicit AGY_BIN as authoritative over PATH', async (t)
 });
 
 test('native quota reader refuses unsupported versions without invoking usage', async (t) => {
-  const status = await queryAntigravityQuota({ model: 'gemini-3.8-flash-high', env: fakeAgy(t, { version: '1.0.9' }) });
+  const status = await queryAntigravityQuota({ model: 'gemini-4-hydrogen-high', env: fakeAgy(t, { version: '1.0.9' }) });
   assert.equal(status.status, 'unknown');
   assert.match(status.error, /unsupported/i);
 });
 
 test('native quota reader bounds timeout and caller cancellation without exposing stderr', async (t) => {
   const env = fakeAgy(t, { delayMs: 250, stderr: 'sensitive account token' });
-  const timed = await queryAntigravityQuota({ model: 'gemini-3.8-flash-high', env, timeoutMs: 80 });
+  const timed = await queryAntigravityQuota({ model: 'gemini-4-hydrogen-high', env, timeoutMs: 80 });
   assert.equal(timed.status, 'unknown');
   assert.equal(timed.usedPercent, null);
   assert.doesNotMatch(timed.error || '', /sensitive|token/i);
 
   const controller = new AbortController();
-  const pending = queryAntigravityQuota({ model: 'gemini-3.8-flash-high', env, signal: controller.signal, timeoutMs: 2000 });
+  const pending = queryAntigravityQuota({ model: 'gemini-4-hydrogen-high', env, signal: controller.signal, timeoutMs: 2000 });
   setTimeout(() => controller.abort(), 80);
   const cancelled = await pending;
   assert.equal(cancelled.status, 'unknown');
@@ -143,7 +143,7 @@ test('native quota reader bounds timeout and caller cancellation without exposin
 });
 
 test('native quota reader reports missing AGY binary as unmeasured supported quota', async () => {
-  const status = await queryAntigravityQuota({ env: { AGY_BIN: '', PATH: '' }, model: 'gemini-3.8-flash-high' });
+  const status = await queryAntigravityQuota({ env: { AGY_BIN: '', PATH: '' }, model: 'gemini-4-hydrogen-high' });
   assert.equal(status.supported, true);
   assert.equal(status.measured, false);
   assert.equal(status.usedPercent, null);
