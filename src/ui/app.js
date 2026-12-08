@@ -84,6 +84,23 @@ const fmtChartAxis = (t, sinceMs) => {
 };
 const ago = (ms) => (ms == null ? '–' : ms < 2000 ? 'just now' : fmtMs(ms) + ' ago');
 
+const HARNESS_LABELS = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  agy: 'Antigravity',
+  pi: 'Pi',
+  ollama: 'Ollama',
+  gemini: 'Gemini',
+};
+const labelOf = (a) => HARNESS_LABELS[a] || a;
+const midEllipsis = (s, max = 12) => {
+  const str = String(s || '');
+  if (str.length <= max) return str;
+  const keep = Math.floor((max - 1) / 2);
+  return str.slice(0, keep) + '…' + str.slice(-(max - 1 - keep));
+};
+
 const AC = {
   claude: 'var(--c-claude)',
   codex: 'var(--c-codex)',
@@ -116,10 +133,10 @@ const shortErr = (r) => {
 };
 
 function statusChip(r) {
-  if (r.fallback && r.status === 'finished') return h('span', { class: 'status-chip st-rescue', title: `Rescued by ${r.fallback.used}`, text: 'Rescued' });
-  if (r.status === 'finished') return h('span', { class: 'status-chip st-ok', text: 'OK' });
+  if (r.fallback && r.status === 'finished') return h('span', { class: 'status-chip st-rescue', title: `Rescued by ${labelOf(r.fallback.used)}`, text: 'Rescued' });
+  if (r.status === 'finished') return h('span', { class: 'status-chip st-ok', text: '✓ OK' });
   if (isFailed(r)) return h('span', { class: 'status-chip st-bad', title: r.error || shortErr(r), text: r.status === 'timeout' ? 'Timeout' : 'Failed' });
-  if (r.status === 'active' || r.status === 'idle') return h('span', { class: 'status-chip st-run', text: 'Running' });
+  if (r.status === 'active' || r.status === 'idle') return h('span', { class: 'status-chip st-run' }, h('span', { class: 'pulse-dot' }), 'Running');
   return h('span', { class: 'status-chip st-muted', text: r.status || '–' });
 }
 
@@ -127,19 +144,21 @@ function sparkSvg(vals, strokeColor) {
   const W = 56, H = 20, P = 2;
   const svg = sv('svg', { class: 'kpi-spark', viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' });
   const arr = (vals || []).filter((v) => v != null && Number.isFinite(v));
-  if (arr.length < 3) return svg;
+  if (arr.length < 2) {
+    svg.append(sv('line', { x1: P, x2: W - P, y1: H - P - 2, y2: H - P - 2, stroke: strokeColor || 'var(--muted)', 'stroke-width': '1.2', 'stroke-opacity': '0.45' }));
+    return svg;
+  }
   const min = Math.min(...arr), max = Math.max(...arr);
-  if (max === min) return svg;
   const span = max - min;
   const pts = arr.map((v, i) => [
     P + (i / (arr.length - 1)) * (W - P * 2),
-    H - P - ((v - min) / span) * (H - P * 2),
+    span === 0 ? H - P - 2 : H - P - ((v - min) / span) * (H - P * 2),
   ]);
   const lineD = pts.map(([x, y], i) => (i === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1)).join(' ');
   const areaD = `${lineD} L${pts[pts.length - 1][0].toFixed(1)} ${H - P} L${pts[0][0].toFixed(1)} ${H - P} Z`;
   svg.append(
-    sv('path', { d: areaD, fill: strokeColor || 'var(--muted)', 'fill-opacity': '0.14' }),
-    sv('path', { d: lineD, fill: 'none', stroke: strokeColor || 'var(--muted)', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+    sv('path', { d: areaD, fill: strokeColor || 'var(--muted)', 'fill-opacity': '0.12' }),
+    sv('path', { d: lineD, fill: 'none', stroke: strokeColor || 'var(--muted)', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
   );
   return svg;
 }
@@ -180,12 +199,12 @@ function bucketMedianDurations(runs, since, now, target = 12) {
   });
 }
 
-function kpi(label, value, sub, valCls, sparkVals, sparkColor) {
+function kpi(label, value, sub, valCls, sparkVals, rightEl) {
   return h('div', { class: 'kpi' },
     h('div', { class: 'l', text: label }),
     h('div', { class: 'kpi-val-row' },
       h('div', { class: `v ${valCls || ''}`.trim(), text: value }),
-      sparkSvg(sparkVals, sparkColor)),
+      rightEl || sparkSvg(sparkVals, 'var(--muted)')),
     h('div', { class: 's' }, sub || '–'));
 }
 
@@ -210,7 +229,7 @@ function render() {
   const agents = Object.keys(sum.byAgent).sort(), sel = $('#agent');
   if ([...sel.options].slice(1).map((o) => o.value).join() !== agents.join()) {
     const cur = state.agent;
-    clear(sel).append(h('option', { value: '', text: `All agents (${agents.length})` }), ...agents.map((a) => h('option', { value: a, text: a })));
+    clear(sel).append(h('option', { value: '', text: `All agents (${agents.length})` }), ...agents.map((a) => h('option', { value: a, text: labelOf(a) })));
     sel.value = agents.includes(cur) ? cur : '';
     state.agent = sel.value;
   }
@@ -239,16 +258,22 @@ function render() {
     const srSeries = downsampleRate(okRaw, failRaw, 12);
     const tokSeries = downsampleSum(tokRaw, 12);
     const durSeries = bucketMedianDurations(runs, sum.since, sum.now, 12);
+    const rescuedSeries = downsampleSum(tl.map((x, idx) => {
+      const step = Math.max(1, (sum.now - sum.since) / Math.max(1, tl.length));
+      const t0 = sum.since + idx * step, t1 = t0 + step;
+      return runs.filter((r) => r.fallback && r.startedAt >= t0 && r.startedAt < t1).length;
+    }), 12);
+    const runningDots = h('div', { class: 'kpi-dots' }, ...(liveAgents.length ? liveAgents.map((ag) => hDot(ag)) : [h('span', { class: 'muted', text: '–' })]));
 
     k.append(
-      kpi('Running', String(T.running), T.running ? `${liveAgents.length} active agent${liveAgents.length === 1 ? '' : 's'}` : 'Idle', T.running ? 'ok' : '', null, 'var(--ok)'),
-      kpi('Runs', fmtN(T.runs), [h('span', { class: 's-ok', text: `${T.finished} ok` }), ' · ', h('span', { class: 's-bad', text: `${T.failed} failed` })], '', runSeries, 'var(--muted)'),
-      kpi('Success', fmtPct(T.successRate), T.successRate == null ? 'No finished runs' : 'Of finished runs', srCls, srSeries, srCls === 'bad' ? 'var(--bad)' : 'var(--ok)'),
-      kpi('Tokens', fmtN(tokens), `${fmtN(T.tokensIn)} in · ${fmtN(T.tokensOut)} out`, '', tokSeries, 'var(--c-opencode)'),
-      kpi('Median', fmtMs(T.medianMs), T.p95Ms != null ? `p95 ${fmtMs(T.p95Ms)}` : '–', '', durSeries, 'var(--c-pi)'),
-      kpi('Cost', fmtCost(T.cost), T.cost == null ? 'Not reported' : 'Reported agents', '', null, 'var(--c-codex)'),
-      kpi('Rescued', String(T.rescued), T.rateLimited ? `${T.rateLimited} rate-limited` : 'Saved by fallback', '', null, 'var(--c-agy)'),
-      kpi('Tool calls', fmtN(T.toolCalls), T.runs ? `${(T.toolCalls / T.runs).toFixed(1)} / run` : '–', '', runSeries, 'var(--muted)')
+      kpi('Running', String(T.running), T.running ? `${liveAgents.length} active agent${liveAgents.length === 1 ? '' : 's'}` : 'Idle', '', null, runningDots),
+      kpi('Runs', fmtN(T.runs), [`${T.finished} ok · `, h('span', { class: 's-bad', text: `${T.failed} failed` })], '', runSeries),
+      kpi('Success', fmtPct(T.successRate), T.successRate == null ? 'No finished runs' : 'Of finished runs', srCls === 'bad' ? 'bad' : '', srSeries),
+      kpi('Tokens', fmtN(tokens), `${fmtN(T.tokensIn)} in · ${fmtN(T.tokensOut)} out`, '', tokSeries),
+      kpi('Median', fmtMs(T.medianMs), T.p95Ms != null ? `p95 ${fmtMs(T.p95Ms)}` : '–', '', durSeries),
+      kpi('Cost', fmtCost(T.cost), T.cost == null ? 'Not reported' : 'Reported agents', '', tokSeries),
+      kpi('Rescued', String(T.rescued), T.rateLimited ? `${T.rateLimited} rate-limited` : 'Saved by fallback', '', rescuedSeries),
+      kpi('Tool calls', fmtN(T.toolCalls), T.runs ? `${(T.toolCalls / T.runs).toFixed(1)} / run` : '–', '', runSeries)
     );
   }
 
@@ -258,7 +283,7 @@ function render() {
   for (const r of live) {
     lr.append(h('button', { class: 'run-card', type: 'button', onclick: () => openRun(r.id) },
       hDot(r.agent),
-      h('span', { class: 'rc-title', text: `${r.agent}${r.model ? ' · ' + r.model : ''}` }),
+      h('span', { class: 'rc-title', text: `${labelOf(r.agent)}${r.model ? ' · ' + r.model : ''}` }),
       h('span', { class: 'rc-t', 'data-start': r.startedAt, text: fmtMs(Date.now() - r.startedAt) }),
       h('span', { class: 'rc-sub', text: `last event ${ago(r.lastEventAgoMs)} · ${r.toolCalls} tool${r.toolCalls === 1 ? '' : 's'} · ${r.origin}` })));
   }
@@ -323,7 +348,13 @@ function renderQuota() {
     h('span', { text: '5h remaining' }),
     h('span', { text: 'Weekly' })));
   for (const p of providers) {
-    const name = PROVIDER_NAMES[p.agent] || p.agent;
+    const name = labelOf(p.agent);
+    if (!p.measured || p.usedPercent == null) {
+      el.append(h('div', { class: 'quota-row' },
+        h('div', { class: 'quota-prov' }, hDot(p.agent), name),
+        h('span', { class: 'quota-unmeasured-span', text: 'Not measured' })));
+      continue;
+    }
     el.append(h('div', { class: 'quota-row' },
       h('div', { class: 'quota-prov' }, hDot(p.agent), name),
       renderQuotaMeter(p.agent, p.usedPercent, p.resetAt, p.measured),
@@ -359,7 +390,7 @@ function renderAgents(sum, A) {
     const share = totalTk ? (tk / totalTk) * 100 : 0;
     const meta = `${v.runs} runs · success ${fmtPct(v.successRate)} · median ${fmtMs(v.medianMs)} · ${v.toolCalls} tools`;
     list.append(h('div', { class: 'ag-row', title: meta },
-      h('span', { class: 'ag-name' }, hDot(a), a),
+      h('span', { class: 'ag-name' }, hDot(a), labelOf(a)),
       h('span', { class: 'ag-tok', text: fmtN(tk) }),
       h('span', { class: 'ag-pct', text: `${share.toFixed(1)}%` }),
       h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill', style: { '--hc': color(a), width: `${Math.max(2, (tk / maxTk) * 100)}%` } }))));
@@ -374,11 +405,12 @@ function renderContext(d, A) {
   const box = h('div', { class: 'ctx-list' });
   for (const s of ss) {
     const crit = s.pct >= 0.9;
-    const sid = s.sessionId ? s.sessionId.slice(0, 8) : s.agent;
-    box.append(h('div', { class: 'ctx-row', title: `${s.agent}${s.model ? ' · ' + s.model : ''} · ${s.sessionId || ''}` },
+    const rawId = s.sessionId || s.agent;
+    const sid = midEllipsis(rawId, 12);
+    box.append(h('div', { class: 'ctx-row', title: `${labelOf(s.agent)}${s.model ? ' · ' + s.model : ''} · ${rawId}${s.exact ? '' : ' (est)'}` },
       h('span', { class: 'ctx-id' }, hDot(s.agent), sid),
       h('div', { class: 'ctx-mid' },
-        h('div', { class: 'ctx-nums', text: `${fmtN(s.tokens)} / ${fmtN(s.window)}${s.exact ? '' : ' est'}` }),
+        h('div', { class: 'ctx-nums', text: `${fmtN(s.tokens)} / ${fmtN(s.window)}` }),
         h('div', { class: 'bar-track' }, h('div', { class: `bar-fill ${crit ? 'crit' : ''}`.trim(), style: { '--hc': color(s.agent), width: `${Math.max(2, Math.min(100, s.pct * 100))}%` } }))),
       h('span', { class: `ctx-pct ${crit ? 'crit' : ''}`.trim(), text: fmtPct(s.pct) })));
   }
@@ -489,10 +521,10 @@ function renderTimeline(sum, A, allRuns = []) {
       g.append(sv('rect', { x, y: curY, width: w, height: Math.max(1, hSeg), rx: 1, fill: color(seg.agent) }));
     }
     if (failed > 0 && total > 0) {
-      const capH = Math.min(4, Math.max(2, (failed / max) * ih));
-      g.append(sv('rect', { x, y: curY, width: w, height: capH, fill: 'none', stroke: 'var(--bad)', 'stroke-width': '1.2' }));
+      const capH = 4;
+      g.append(sv('rect', { x, y: Math.max(P.t, curY - capH), width: w, height: capH, rx: 1, fill: 'var(--bad)', 'fill-opacity': '0.35', stroke: 'var(--bad)', 'stroke-width': '1.4' }));
     }
-    const detail = segs.map((s) => `${s.agent}: ${tokens ? fmtN(s.tokens) : s.val}`).join(' · ');
+    const detail = segs.map((s) => `${labelOf(s.agent)}: ${tokens ? fmtN(s.tokens) : s.val}`).join(' · ');
     const tipText = `${fmtDateTime(b.t)}${detail ? ' · ' + detail : ' · 0'}${failed ? ` (${failed} failed)` : ''}`;
     g.addEventListener('mouseenter', () => {
       const rect = el.getBoundingClientRect();
@@ -508,16 +540,19 @@ function renderTimeline(sum, A, allRuns = []) {
   });
 
   const sinceMs = sum.now - sum.since;
-  [0, 0.2, 0.4, 0.6, 0.8, 1].forEach((p) => {
-    const t = sv('text', { class: 'ax', x: P.l + p * (iw - 1), y: H - 6, 'text-anchor': p === 0 ? 'start' : p === 1 ? 'end' : 'middle' });
-    t.textContent = fmtChartAxis(sum.since + p * sinceMs, sinceMs);
+  const nBars = Math.max(1, tl.length);
+  [0, 0.25, 0.5, 0.75, 1].forEach((p, idx) => {
+    const bi = Math.min(nBars - 1, Math.round(p * (nBars - 1)));
+    const xPos = P.l + (bi + 0.5) * bw;
+    const t = sv('text', { class: 'ax', x: xPos, y: H - 6, 'text-anchor': idx === 0 ? 'start' : idx === 4 ? 'end' : 'middle' });
+    t.textContent = fmtChartAxis(tl[bi]?.t ?? (sum.since + p * sinceMs), sinceMs);
     svg.append(t);
   });
   el.append(svg, tip);
 
   const lg = clear($('#timeline-legend'));
   for (const ag of visibleAgents) {
-    lg.append(h('span', { class: 'legend-item' }, h('i', { class: 'legend-sq', style: { '--hc': color(ag) } }), ag));
+    lg.append(h('span', { class: 'legend-item' }, h('i', { class: 'legend-sq', style: { '--hc': color(ag) } }), labelOf(ag)));
   }
   if (!tokens) lg.append(h('span', { class: 'legend-item' }, h('i', { class: 'legend-fail' }), 'Failure'));
 }
@@ -550,7 +585,7 @@ function renderRuns(runs) {
     const tokStr = r.usage ? `${fmtN(r.usage.input)} / ${fmtN(r.usage.output)}` : '–';
     const tr = h('tr', { tabindex: '0', onclick: () => openRun(r.id), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRun(r.id); } } },
       h('td', { class: 'muted', text: fmtDateTime(r.startedAt) }),
-      h('td', null, h('span', { class: 'ag-cell' }, hDot(r.agent), r.agent)),
+      h('td', null, h('span', { class: 'ag-cell' }, hDot(r.agent), labelOf(r.agent))),
       h('td', { class: 'muted', title: r.model || '', text: r.model || '–' }),
       h('td', { class: 'muted', text: r.origin }),
       h('td', null, statusChip(r)),
@@ -567,7 +602,7 @@ async function openRun(id) {
   try {
     const r = await (await api('/api/run/' + encodeURIComponent(id))).json();
     if (r.error && !r.id) throw new Error(r.error);
-    $('#d-title').textContent = `${r.agent}${r.model ? ' · ' + r.model : ''}`;
+    $('#d-title').textContent = `${labelOf(r.agent)}${r.model ? ' · ' + r.model : ''}`;
     clear(body);
     const dur = (r.endedAt || Date.now()) - r.startedAt;
     body.append(h('dl', { class: 'kv' },
@@ -659,12 +694,15 @@ async function loadCheckpoints() {
     const tbody = clear($('#checkpoints-body'));
     const emptyEl = $('#checkpoints-empty');
     const wrapEl = $('#checkpoints-wrap');
+    const cardEl = $('#time-machine-card');
     if (!checkpoints || checkpoints.length === 0) {
+      if (cardEl) cardEl.classList.add('is-empty');
       if (emptyEl) emptyEl.hidden = false;
       if (wrapEl) wrapEl.hidden = true;
       tbody.append(h('tr', null, h('td', { colspan: '5', class: 'muted table-empty', text: 'No checkpoints recorded yet.' })));
       return;
     }
+    if (cardEl) cardEl.classList.remove('is-empty');
     if (emptyEl) emptyEl.hidden = true;
     if (wrapEl) wrapEl.hidden = false;
     for (const cp of checkpoints) {

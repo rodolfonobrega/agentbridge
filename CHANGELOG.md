@@ -1,12 +1,13 @@
 # Changelog
 
-## [0.9.0] - 2026-12-08
+## [0.8.1] - 2026-12-08
 
 ### Changed
 - Dashboard (`ab ui`) redesigned as a dense, app-style dashboard instead of an editorial page: compact KPI row with sparklines, slim top bar, panel grid, light and dark themes.
 - Each harness has its own colour again (claude, codex, opencode, agy, pi, ollama, gemini), used in the activity chart, token bars, context bars, quota rows, running list and runs table.
 - Activity chart is stacked by harness, with failures marked; a Runs/Tokens toggle switches the metric.
-- Recent runs: sticky header, text filter and status filter.
+- Recent runs: sticky header, text filter, status filter and fixed column widths.
+- Status chips are neutral (running, ok, failed, rescued) so they never clash with harness colours; secondary text contrast raised; harness names are consistent across panels; run-detail drawer is a full-height sheet on small screens.
 
 ### Fixed
 - LICENSE copyright holder.
