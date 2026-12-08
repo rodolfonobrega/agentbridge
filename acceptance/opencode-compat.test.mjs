@@ -22,10 +22,13 @@ else { console.error('MOCK_SERVE_REACHED'); process.exit(42); }
         env: { PATH: dir, OPENCODE_DATA_DIR: dir } });
       await assert.rejects(it.next(), (e) => {
         if (version.includes('v2')) {
-          assert.equal(e.code, 'BAD_OPTION');
-          assert.match(e.message, /OpenCode v2.*not supported/i);
-          assert.match(e.message, /auth\.json.*login/i);
-          assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['--version']);
+          // v2 is supported: a missing auth.json must not block it; it reaches `run --standalone` (private server, no serve --port)
+          assert.equal(e.code, 'AGENT_FAILED');
+          assert.match(e.message, /MOCK_SERVE_REACHED/);
+          const seen = readFileSync(calls, 'utf8').trim().split('\n');
+          assert.equal(seen[0], '--version');
+          assert.match(seen[1], /^run --standalone /);
+          assert.doesNotMatch(readFileSync(calls, 'utf8'), /serve --port/);
         } else {
           assert.equal(e.code, 'AGENT_FAILED');
           assert.match(e.message, /MOCK_SERVE_REACHED/);
