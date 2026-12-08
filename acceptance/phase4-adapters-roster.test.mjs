@@ -292,9 +292,9 @@ if (mode === 'happy') {
   try {
     // behavior parity: argv order, prompt prefix, event mapping, result fields
     const dumpFile = path.join(dir, 'args.json');
-    const { events, result } = await drain({ model: 'gpt-5.3-codex', extraArgs: ['--fake-mode', 'happy', '--fake-args-file', dumpFile] });
+    const { events, result } = await drain({ model: 'gpt-6-luna', extraArgs: ['--fake-mode', 'happy', '--fake-args-file', dumpFile] });
     assert.deepEqual(JSON.parse(readFileSync(dumpFile, 'utf8')), [
-      '--print', '--output-format', 'stream-json', '--model', 'gpt-5.3-codex', '--mode', 'ask', '--fake-mode', 'happy', '--fake-args-file', dumpFile,
+      '--print', '--output-format', 'stream-json', '--model', 'gpt-6-luna', '--mode', 'ask', '--fake-mode', 'happy', '--fake-args-file', dumpFile,
       '--', '[READ-ONLY MODE: Do NOT edit files or run modifying commands]\n\ntest prompt',
     ]);
     assert.equal(events.filter((e) => e.type === 'raw').length, 4);
@@ -304,7 +304,7 @@ if (mode === 'happy') {
     assert.equal(events.find((e) => e.type === 'usage'), undefined);
     assert.deepEqual(result.usage, { input: 0, output: 0, cost: null });
     assert.equal(result.sessionId, 's1');
-    assert.equal(result.model, 'gpt-5.3-codex');
+    assert.equal(result.model, 'gpt-6-luna');
     assert.equal(result.exitCode, 0);
     assert.equal(result.timedOut, false);
     assert.equal(result.text, 'Hello world');

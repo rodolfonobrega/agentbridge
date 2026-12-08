@@ -12,7 +12,7 @@ import type {
   EventQuota,
 } from '../core/events.js';
 
-export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
 export type PermissionLevel = 'read-only' | 'edit' | 'full' | 'plan';
 export type SessionMode = 'new' | 'ephemeral' | 'continue' | 'fork';
 
@@ -94,6 +94,12 @@ export interface RunOptions {
   env?: Record<string, string>;
   jsonSchema?: Record<string, any>;
   extraArgs?: string[];
+  /** Tools to switch off for this call (a deny list: it can only narrow what permissions allow). Names are the harness's own (claude: Bash, WebFetch; pi: bash, write; opencode: bash, webfetch; agy: command(*), write_file(*)). Not supported by codex/endpoint/acp agents (BAD_OPTION). */
+  disallowedTools?: string[];
+  /** Context compaction control. auto:false switches automatic compaction off; windowTokens sets the context size compaction is computed against (claude: CLAUDE_CODE_AUTO_COMPACT_WINDOW, codex: model_auto_compact_token_limit). pi and opencode support auto only; agy/endpoint/acp refuse (BAD_OPTION). */
+  /** Role wrapper: 'plan' clamps permissions to plan and asks for a step-by-step plan (no edits); 'advisor' clamps to read-only and asks for a critical second opinion. Both are ephemeral and can only narrow permissions. */
+  mode?: 'plan' | 'advisor';
+  compaction?: { auto?: boolean; windowTokens?: number };
   isolated?: boolean;
   fallback?: Array<string | FallbackTarget>;
   fallbackOn?: FallbackErrorCode[];

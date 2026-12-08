@@ -100,7 +100,7 @@ export function resolveModel(
   }
   throw new HttpError(
     404,
-    `The model \`${name}\` does not exist. Use claude/<model>, codex/<model>, agy/<model>, pi/<provider>/<model>, opencode/<provider>/<model> or an alias (sonnet, haiku, opus, gpt-5-codex). Prefix with agent/ for agent mode; add (low|medium|high|max) to set the effort.`,
+    `The model \`${name}\` does not exist. Use claude/<model>, codex/<model>, agy/<model>, pi/<provider>/<model>, opencode/<provider>/<model> or an alias (sonnet, haiku, opus). Prefix with agent/ for agent mode; add (low|medium|high|max) to set the effort.`,
     'invalid_request_error',
     'model_not_found'
   );

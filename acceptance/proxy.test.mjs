@@ -20,7 +20,7 @@ before(async () => {
     codex: ids.find((i) => i.startsWith('codex/') && /mini|spark/.test(i)) || ids.find((i) => i.startsWith('codex/')),
     opencode: undefined,
   };
-  const cands = [process.env.OC_TEST_MODEL, 'opencode-go/glm-5.3-flash', 'opencode-go/deepseek-v4-flash', 'opencode/gpt-5-nano', 'opencode/gpt-5.4-nano', 'opencode/big-pickle', 'opencode/claude-haiku-4-5'].filter(Boolean).map((m) => 'opencode/' + m);
+  const cands = [process.env.OC_TEST_MODEL, 'opencode/deepseek-v4.1-flash-free'].filter(Boolean).map((m) => 'opencode/' + m);
   for (const m of cands) {
     if (!ids.includes(m)) continue;
     try { await oa.chat.completions.create({ model: m, messages: [{ role: 'user', content: 'Say OK' }] }, { timeout: 40000 }); MODELS.opencode = m; break; } catch { /* try next */ }

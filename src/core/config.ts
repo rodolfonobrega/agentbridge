@@ -275,3 +275,16 @@ export function resetConfigValue(
   delete current[key];
   writeJsonFile(filePath, current);
 }
+
+/**
+ * Session mode used when a caller does not pass one. Calls are isolated by default
+ * (nothing is written to the agent's own history). Set AGENTBRIDGE_DEFAULT_SESSION=new
+ * to keep the previous behavior of persisting every run in the agent's session store.
+ */
+export function defaultSessionMode(env: NodeJS.ProcessEnv = process.env): 'ephemeral' | 'new' {
+  const v = (env.AGENTBRIDGE_DEFAULT_SESSION || '').trim().toLowerCase();
+  if (v && v !== 'ephemeral' && v !== 'new') {
+    throw new AgentError('BAD_OPTION', 'AGENTBRIDGE_DEFAULT_SESSION must be "ephemeral" or "new"');
+  }
+  return v === 'new' ? 'new' : 'ephemeral';
+}

@@ -34,11 +34,12 @@ const alive = (pid: number): boolean => {
 export const DEFAULT_WINDOWS: [string, RegExp, number][] = [
   ['claude', /\[1m\]|1m/i, 1_000_000],
   ['claude', /.*/, 200_000],
-  ['codex', /gpt-5|codex|o[34]/i, 258_400],
+  ['codex', /gpt-6\.[12]-(sol|terra)/i, 500_000],
+  ['codex', /gpt-[56]|codex|o[34]/i, 258_400],
   ['codex', /.*/, 200_000],
   ['opencode', /gemini/i, 1_000_000],
   ['opencode', /claude|sonnet|opus|haiku/i, 200_000],
-  ['opencode', /gpt-5/i, 272_000],
+  ['opencode', /gpt-[56]/i, 272_000],
   ['opencode', /gpt-4\.1/i, 1_000_000],
   ['opencode', /.*/, 128_000],
   ['agy', /gemini/i, 1_000_000],
@@ -50,7 +51,7 @@ export const DEFAULT_WINDOWS: [string, RegExp, number][] = [
   ['devin', /.*/, 200_000],
   ['pi', /gemini/i, 1_000_000],
   ['pi', /claude|sonnet|opus|haiku/i, 200_000],
-  ['pi', /gpt-5/i, 272_000],
+  ['pi', /gpt-[56]/i, 272_000],
   ['pi', /.*/, 128_000],
 ];
 

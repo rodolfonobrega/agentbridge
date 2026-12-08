@@ -20,7 +20,7 @@ const BLURB: Record<string, string> = {
   ollama: 'the Ollama model runner (local models with native tool/filesystem execution via agent harness when permissions edit/full)',
 };
 
-function agentFile(name: string, cfg?: any) {
+export function agentFile(name: string, cfg?: any) {
   const tool = `mcp__agentbridge__ask_${name}`;
   const what =
     BLURB[name] ||

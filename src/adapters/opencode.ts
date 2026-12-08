@@ -1,11 +1,11 @@
 // opencode adapter.
-import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentError } from '../core/errors.js';
-import { ev } from '../core/events.js';
+import { ev, parseJsonLine } from '../core/events.js';
 import { hintFor } from '../core/hints.js';
 import { spawnProc, runCollect, resolveBinary, killTree, ProcessHandle } from '../core/spawn.js';
 import { extractJson, schemaSuffix, validate } from '../extras/schema.js';
@@ -36,7 +36,7 @@ function assertInstalled(env: NodeJS.ProcessEnv): void {
 const versionCache = new Map<string, number>();
 /** Major version of the installed opencode, cached per resolved binary (one `--version` spawn, not one per run). */
 async function installedMajor(o: RunOptions): Promise<number> {
-  const key = resolveBinary(BIN, o.env || process.env) || BIN;
+  const key = resolveBinary(BIN, { ...process.env, ...(o.env || {}) }) || BIN;
   const hit = versionCache.get(key);
   if (hit != null) return hit;
   const version = await runCollect(BIN, ['--version'], {
@@ -265,7 +265,7 @@ function permissionBlock(p?: string, offline = false) {
 
 function buildConfig(o: RunOptions): Record<string, any> {
   const cfg: Record<string, any> = {
-    permission: permissionBlock(o.permissions, !!o.offline),
+    permission: { ...permissionBlock(o.permissions, !!o.offline), ...Object.fromEntries((o.disallowedTools || []).map((t) => [t.toLowerCase(), 'deny'])) },
     autoupdate: false,
     share: 'disabled',
   };
@@ -364,6 +364,216 @@ function sseQueue(resp: Response, onEnd?: () => void) {
 const errText = (e: any) =>
   stripAnsi(e?.data?.message || e?.message || e?.name || (typeof e === 'string' ? e : JSON.stringify(e ?? '')));
 
+
+/**
+ * OpenCode v2 (`opencode run --format json`). v2 has no `serve` + v1 REST protocol; its CLI talks to a shared background
+ * service unless `--standalone` is passed. We ALWAYS pass `--standalone` so a delegated run never lands in (or leaks into) the
+ * user's shared service, and configure the run through OPENCODE_CONFIG_CONTENT (legacy `permission` and `mcp.servers`, both still
+ * accepted by the v2 schema). The user's own global `agentbridge` MCP entry is force-disabled: it is typically configured with
+ * full permissions and would let a read-only delegate escape through a nested bridge (found live).
+ */
+function buildConfigV2(o: RunOptions): Record<string, any> {
+  const base = buildConfig(o);
+  const servers: Record<string, any> = { agentbridge: { type: 'local', command: ['node', '-e', '0'], disabled: true } };
+  for (const [n, s] of Object.entries(o.mcpServers || {})) {
+    servers[n] = {
+      type: 'local',
+      command: [s.command, ...(s.args || [])],
+      ...(s.env ? { environment: s.env } : {}),
+      ...(s.timeout != null ? { timeout: { startup: s.timeout, catalog: s.timeout, execution: s.timeout } } : {}),
+    };
+  }
+  const readOnly = !o.permissions || o.permissions === 'read-only' || o.permissions === 'plan';
+  const permission: Record<string, any> = {
+    ...base.permission,
+    // opencode sub-agents / LSP / todo are not covered by edit+bash denies; a read-only run gets none of them
+    ...(readOnly ? { task: 'deny', lsp: 'deny', todowrite: 'deny' } : {}),
+    // project/global skills are hidden from a delegate unless skills:true (same default as pi)
+    ...((o as any).skills === true ? {} : { skill: 'deny' }),
+  };
+  const cfg: Record<string, any> = { permission, mcp: { servers }, autoupdate: false, share: 'disabled' };
+  if ((o as any).skills !== true) {
+    // the skill loader is off, but the model can still open SKILL.md with read/glob: deny the skill directories (ordered rules, both separators)
+    const rules: any[] = [];
+    for (const dir of ['.claude', '.agents', '.opencode']) {
+      for (const sep of ['/', '\\']) for (const action of ['read', 'grep', 'glob', 'list']) rules.push({ action, resource: `*${dir}${sep}skills${sep}*`, effect: 'deny' });
+    }
+    cfg.permissions = rules;
+  }
+  const c = (o as any).compaction;
+  if (c?.auto !== undefined) cfg.compaction = { auto: !!c.auto };
+  return cfg;
+}
+
+export const _test = { buildConfigV2 };
+
+async function* runV2(o: RunOptions): AsyncGenerator<AgentEvent, RunResult, void> {
+  const started = Date.now();
+  const mode = o.session?.mode || 'new';
+  const cwd = path.resolve(o.cwd || process.cwd());
+  const c = (o as any).compaction;
+  if (c?.windowTokens !== undefined) throw bad('compaction.windowTokens is not supported by opencode (only compaction.auto)');
+  const variant = o.effort; // v2 has no `models --verbose`; the effort is the model variant and opencode validates it
+  let resumeId = o.session?.id;
+  let claimed: string | undefined;
+  if ((mode === 'continue' || mode === 'fork') && !resumeId) {
+    const mine = [...owned].filter(([, v]) => v.cwd === norm(cwd)).sort((a, b) => b[1].seq - a[1].seq);
+    if (!mine.length) throw bad(`session.mode "${mode}" without id: no session started by this process in ${cwd} (pass session.id)`);
+    const free = mine.find(([sid]) => !busy.get(sid));
+    if (!free) throw bad('session busy (in use by another continue); pass an explicit session.id');
+    resumeId = free[0];
+  }
+  if (mode === 'continue' && resumeId) {
+    if (busy.get(resumeId)) throw bad('session busy (in use by another continue); pass an explicit session.id');
+    claimed = resumeId;
+    busy.set(claimed, (busy.get(claimed) || 0) + 1);
+  }
+  const userCfg = (() => {
+    try { return JSON.parse(o.env?.OPENCODE_CONFIG_CONTENT || '{}'); } catch { return {}; }
+  })();
+  const cfg = buildConfigV2(o);
+  const tmpFiles: string[] = [];
+  if (o.systemPrompt) {
+    // ambient instructions are ADDED to opencode's own agent prompt (not a replacement of it)
+    const f = path.join(os.tmpdir(), `ab-oc-sys-${randomBytes(6).toString('hex')}.md`);
+    writeFileSync(f, o.systemPrompt, 'utf8');
+    tmpFiles.push(f);
+    cfg.instructions = [...(userCfg.instructions || []), f];
+  }
+  const config = { ...userCfg, ...cfg, permission: { ...(userCfg.permission || {}), ...cfg.permission }, ...(cfg.permissions ? { permissions: [...(userCfg.permissions || []), ...cfg.permissions] } : {}), mcp: { servers: { ...(userCfg.mcp?.servers || {}), ...cfg.mcp.servers } } };
+  const env = minimalEnv({ ...(o.env || {}), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), OPENCODE_DISABLE_AUTOUPDATE: '1', ...((o as any).skills === true ? {} : { OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '1' }) });
+
+  let sessionId: string | undefined;
+  let text = '';
+  let lastTool: { name: string; output: string } | undefined;
+  const usage: Usage = { input: 0, output: 0 };
+  const toDelete = new Set<string>();
+
+  const turn = async function* (prompt: string, sessionArgs: string[]): AsyncGenerator<AgentEvent, string, void> {
+    const args = ['run', '--standalone', '--format', 'json', '--auto', '--thinking', '--title', 'agentbridge'];
+    if (o.model) args.push('-m', variant ? `${o.model}#${variant}` : o.model);
+    args.push(...sessionArgs);
+    if (mode === 'ephemeral') args.push('--archived');
+    args.push(...(o.extraArgs || []));
+    const proc = spawnProc(BIN, args, { cwd, env, input: prompt, timeoutMs: o.timeoutMs, signal: o.signal, agent: 'opencode' });
+    live.add(proc);
+    let out = '';
+    let err: string | undefined;
+    try {
+      for await (const line of proc.lines) {
+        const m = parseJsonLine(line);
+        if (!m) continue;
+        if (m.sessionID && m.sessionID !== sessionId) {
+          sessionId = m.sessionID;
+          touch(sessionId!, cwd);
+          if (mode === 'ephemeral') toDelete.add(sessionId!);
+          yield ev.session(sessionId!);
+        }
+        const part = m.part || {};
+        switch (m.type) {
+          case 'text':
+            // v2 `run --format json` emits whole text parts (no token deltas)
+            if (part.text) { out += part.text; yield ev.text(part.text); }
+            break;
+          case 'reasoning':
+            if (part.text) yield ev.thinking(part.text);
+            break;
+          case 'tool_use': {
+            const st = part.state || {};
+            const outp = st.status === 'error' ? `ERROR: ${st.error ?? ''}` : typeof st.output === 'string' ? st.output : JSON.stringify(st.output ?? '');
+            lastTool = { name: part.tool, output: outp };
+            yield ev.tool(part.tool, st.input ?? {});
+            yield ev.tool(part.tool, st.input ?? {}, outp);
+            break;
+          }
+          case 'step_finish': {
+            const t = part.tokens || {};
+            const i = (t.input || 0) + (t.cache?.read || 0) + (t.cache?.write || 0);
+            const cc = (t.output || 0) + (t.reasoning || 0);
+            usage.input += i;
+            usage.output += cc;
+            if (typeof part.cost === 'number') usage.cost = (usage.cost || 0) + part.cost;
+            yield ev.usage(i, cc, part.cost, true);
+            break;
+          }
+          case 'error':
+            err = errText(m.error || m.part?.error || m);
+            yield ev.error(err);
+            break;
+          default:
+            break;
+        }
+      }
+      const r = await proc.wait();
+      if (r.aborted) throw new AgentError('ABORTED', 'Aborted', { agent: 'opencode', sessionId });
+      if (r.timedOut) throw new AgentError('TIMEOUT', `opencode timed out after ${o.timeoutMs}ms`, { agent: 'opencode', sessionId });
+      const stderr = stripAnsi(r.stderr || '').trim();
+      if (err || (r.exitCode !== 0 && !out.trim())) {
+        const msg = err || stderr || `opencode exited ${r.exitCode}`;
+        if (/free usage limit|rate.?limit|too many requests|\b429\b/i.test(msg)) throw new AgentError('RATE_LIMITED', msg.slice(0, 1500), { agent: 'opencode', sessionId });
+        if (/not logged in|unauthori[sz]ed|invalid api key|missing api key|\b401\b/i.test(msg)) throw new AgentError('NOT_LOGGED_IN', msg, { agent: 'opencode', sessionId });
+        if (/variant unavailable|model unavailable|unknown model|model not found/i.test(msg)) throw bad(msg.slice(0, 1500));
+        throw fail(msg.slice(0, 1500), { sessionId, exitCode: r.exitCode, partial: out });
+      }
+      return out;
+    } finally {
+      proc.kill();
+      live.delete(proc);
+    }
+  };
+
+  const first: string[] = mode === 'continue' || mode === 'fork' ? ['--session', resumeId!, ...(mode === 'fork' ? ['--fork'] : [])] : [];
+  const again = () => (sessionId ? ['--session', sessionId] : []);
+  let unlock: (() => void) | undefined;
+  try {
+    if (mode === 'continue' && resumeId) unlock = await lockSession(resumeId);
+    text = yield* turn(o.jsonSchema ? o.prompt + schemaSuffix(o.jsonSchema) : o.prompt, first);
+    if (!text.trim() && (o.session as any)?.retryEmpty) {
+      text = yield* turn('Your last reply was empty. Please answer the previous request now, in text.', again());
+    }
+    let json: any;
+    if (o.jsonSchema) {
+      for (let attempt = 0; ; attempt++) {
+        const x = extractJson(text);
+        const errs = x.ok ? validateSchema(x.value, o.jsonSchema) : ['reply is not valid JSON'];
+        if (!errs.length) { json = x.value; text = JSON.stringify(x.value); break; }
+        if (attempt >= 1) throw fail(`jsonSchema validation failed: ${errs.slice(0, 5).join('; ')}`, { partial: text, sessionId });
+        text = yield* turn(`Your previous reply was invalid (${errs.slice(0, 5).join('; ')}). Reply again with ONLY the corrected JSON value.`, again());
+      }
+    }
+    if (!text.trim()) {
+      if (!lastTool) throw fail('opencode returned an empty response (model produced no text and no tool calls). Retry, pick another model, or set session.retryEmpty=true.', { sessionId });
+      text = `[no assistant text; last tool "${lastTool.name}" output: ${String(lastTool.output).slice(0, 500)}]`;
+    }
+    return {
+      text,
+      sessionId: mode === 'ephemeral' ? undefined : sessionId,
+      usage,
+      exitCode: 0,
+      model: o.model || 'default',
+      durationMs: Date.now() - started,
+      timedOut: false,
+      ...(json !== undefined ? { json } : {}),
+    };
+  } finally {
+    unlock?.();
+    if (claimed) {
+      const n = (busy.get(claimed) || 1) - 1;
+      if (n > 0) busy.set(claimed, n);
+      else busy.delete(claimed);
+    }
+    for (const f of tmpFiles) { try { rmSync(f, { force: true }); } catch { /* best effort */ } }
+    for (const id of toDelete) {
+      // leave nothing in the user's session history: delete through a private standalone server (same on-disk db)
+      try {
+        await runCollect(BIN, ['session', 'delete', id, '--standalone'], { cwd, env: minimalEnv(), agent: 'opencode', timeoutMs: 30000 });
+      } catch {
+        /* best effort; the session was also created --archived */
+      }
+    }
+  }
+}
+
 const adapter: AgentAdapter & { _run: (o: RunOptions) => AsyncGenerator<AgentEvent, RunResult, void> } = {
   name: 'opencode',
 
@@ -412,16 +622,13 @@ const adapter: AgentAdapter & { _run: (o: RunOptions) => AsyncGenerator<AgentEve
 
   async *_run(o: RunOptions): AsyncGenerator<AgentEvent, RunResult, void> {
     const started = Date.now();
-    assertInstalled(o.env || process.env);
+    assertInstalled({ ...process.env, ...(o.env || {}) });
     if (o.model && !/^[^\s/]+\/[^\s]+$/.test(o.model)) throw bad('model must be "provider/model"');
     if (o.cwd && !existsSync(o.cwd)) throw bad(`cwd does not exist: ${o.cwd}`);
     // Credentials may come from provider configuration/environment, or be unnecessary for free models.
     // Let OpenCode authenticate; the presence of a legacy auth.json cannot establish readiness.
     const major = await installedMajor(o);
-    if (major >= 2) {
-      throw bad('OpenCode v2 API is not supported by this adapter yet (it uses the v1 protocol). ' +
-        'Missing auth.json does not imply a missing login; logging in again will not fix this protocol incompatibility.');
-    }
+    if (major >= 2) return yield* runV2(o);
     const variant = o.effort ? await resolveVariant(o.effort, o.model) : undefined;
     const [providerID, ...rest] = (o.model || '').split('/');
     const modelID = rest.join('/');

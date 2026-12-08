@@ -25,7 +25,8 @@ import { runInWorktree, withWorktree } from '../extras/worktree.js';
 import { listRuns, summarize, cancelRun, sweep } from '../bridge/runs.js';
 import { listSessions } from '../telemetry/stats.js';
 import { AgentEvent, RunOptions, FallbackErrorCode } from '../types/index.js';
-import { projectSkillDirs } from '../core/shared-resources.js';
+import { defaultSessionMode } from '../core/config.js';
+import { findSkillCopies, BUNDLED_SKILL, cmdUpdate } from './update.js';
 
 const out = (o: any) =>
   process.stdout.write(typeof o === 'string' ? o + (o.endsWith('\n') ? '' : '\n') : JSON.stringify(o, null, 2) + '\n');
@@ -33,25 +34,17 @@ const err = (s: any) => process.stderr.write(String(s).endsWith('\n') ? s : s + 
 const AGENT_NAMES = new Set(agents.names);
 
 function warnAboutStaleSkillCopies(cmd: string, json: boolean | undefined) {
-  if (!process.stdin.isTTY || !process.stderr.isTTY || json || cmd === 'bridge' || cmd === 'setup' || cmd === 'wizard') return;
+  if (!process.stdin.isTTY || !process.stderr.isTTY || json || cmd === 'bridge' || cmd === 'setup' || cmd === 'wizard' || cmd === 'update') return;
   try {
-    const bundled = readFileSync(fileURLToPath(new URL('../../skills/agentbridge-delegate/SKILL.md', import.meta.url)));
-    const roots = [
-      path.join(homedir(), '.agents', 'skills'),
-      path.join(homedir(), '.claude', 'skills'),
-      path.join(homedir(), '.codex', 'skills'),
-      path.join(homedir(), '.pi', 'agent', 'skills'),
-      path.join(homedir(), '.gemini', 'config', 'skills'),
-      ...projectSkillDirs(process.cwd()),
-    ];
-    const stale = roots.some((root) => {
+    const bundled = readFileSync(BUNDLED_SKILL);
+    const stale = findSkillCopies(process.cwd()).some((f) => {
       try {
-        return !readFileSync(path.join(root, 'agentbridge-delegate', 'SKILL.md')).equals(bundled);
+        return !readFileSync(f).equals(bundled);
       } catch {
         return false;
       }
     });
-    if (stale) err('An installed agentbridge-delegate skill differs from AgentBridge’s bundled version. Run `ab setup` and choose the skill install option to refresh it.');
+    if (stale) err('An installed agentbridge-delegate skill differs from this AgentBridge version. Run `ab update` to refresh skills and subagent files.');
   } catch {
     // The bundled skill may not be present in development or a partial install; keep CLI startup quiet.
   }
@@ -125,6 +118,14 @@ function baseOpts(flags: Record<string, any>, prompt: string, fallbackTargets?: 
   if (flags.permissions) o.permissions = flags.permissions;
   if (flags.harness) o.harness = flags.harness;
   if (flags.offline !== undefined) o.offline = Boolean(flags.offline);
+  if (flags.mode) o.mode = String(flags.mode) as any;
+  if (flags['compact-window'] || flags['no-auto-compact']) {
+    o.compaction = {
+      ...(flags['compact-window'] ? { windowTokens: Number(flags['compact-window']) } : {}),
+      ...(flags['no-auto-compact'] ? { auto: false } : {}),
+    };
+  }
+  if (flags['disallowed-tools']) o.disallowedTools = String(flags['disallowed-tools']).split(',').map((s) => s.trim()).filter(Boolean);
   if (flags.isolated !== undefined) o.isolated = Boolean(flags.isolated);
   if (flags.transport) o.transport = flags.transport;
   if (flags['app-server'] || flags.appServer) o.appServer = true;
@@ -151,6 +152,8 @@ function baseOpts(flags: Record<string, any>, prompt: string, fallbackTargets?: 
     o.session = { mode, ...(flags['session-id'] ? { id: flags['session-id'] } : {}) };
   } else if (flags['session-id']) {
     o.session = { mode: 'continue', id: flags['session-id'] };
+  } else {
+    o.session = { mode: defaultSessionMode() };
   }
   return o;
 }
@@ -630,7 +633,7 @@ async function cmdCheckpoint(_: string[], flags: Record<string, any>) {
 
 const HELP = `agentbridge (ab) — drive local claude/codex/opencode/agy/pi/cursor/grok/gemini/devin/acp CLIs and HTTP endpoints.
 
-  ab run <agent> [prompt|-] [--model][--effort][--permissions][--harness auto|claude|pi|none][--cwd][--timeout s]
+  ab run <agent> [prompt|-] [--model][--effort][--permissions][--harness auto|claude|pi|none][--cwd][--timeout s][--disallowed-tools a,b][--compact-window tokens][--no-auto-compact]
                              [--session new|ephemeral|continue|fork][--session-id id]
                              [--system '<prompt>'][--json-schema '<json>'][--stream][--json]
                              [--fallback agent[@N][:model],...][--fallback-on RATE_LIMITED,TIMEOUT,...]
@@ -658,6 +661,8 @@ const HELP = `agentbridge (ab) — drive local claude/codex/opencode/agy/pi/curs
   ab ui [--port 8788][--open][--token t]            # live dashboard: runs, tokens, context, checkpoints, fallbacks
   ab bridge                                        # stdio MCP server
   ab doctor [--live][--json][--no-models][--port N]   # missing CLIs are [skip]; exit 1 only on real problems or if no agent is usable
+  ab models <agent> [--json]                         # real model ids for an agent (e.g. ab models agy)
+  ab update [--check] [--no-package] [--dry-run]     # update the package + refresh installed skills/subagent files together
   ab setup | ab wizard [--yes]                     # modern interactive terminal setup wizard
   ab install <claude|codex|opencode|agy|pi|cursor|vscode|zed|windsurf|claude-desktop|all> [--scope project|user] [--force]
   ab endpoint [list] | add <name> <baseUrl> [--type openai|anthropic] [--model m] [--api-key-env VAR] | remove <name>
@@ -669,7 +674,7 @@ export async function main(): Promise<void> {
   let _: string[], flags: Record<string, any>;
   try {
     // `ab sessions prune` takes bare --proxy/--dry-run switches that the shared parser would treat as value flags.
-    const rest = argv.slice(1).map((a) => (cmd === 'sessions' && (a === '--proxy' || a === '--dry-run') ? `${a}=true` : a));
+    const rest = argv.slice(1).map((a) => ((cmd === 'sessions' && (a === '--proxy' || a === '--dry-run')) || (cmd === 'update' && (a === '--check' || a === '--no-package' || a === '--dry-run')) ? `${a}=true` : a));
     ({ _, flags } = parseArgs(rest));
   } catch (e) {
     fail(e, false);
@@ -687,6 +692,22 @@ export async function main(): Promise<void> {
         break;
       case 'ask':
         await cmdRun(_, flags, { askOnly: true });
+        break;
+      case 'plan':
+      case 'advise':
+        flags.mode = cmd === 'plan' ? 'plan' : 'advisor';
+        await cmdRun(_, flags, { askOnly: true });
+        break;
+      case 'models': {
+        checkAgent(_[0]);
+        const a = await agents.get(_[0]);
+        const list = a.models ? await a.models() : [];
+        if (flags.json) out(list);
+        else out(list.length ? list.join('\n') : '(this agent does not expose a model list)');
+        break;
+      }
+      case 'update':
+        process.exitCode = await cmdUpdate(flags, out);
         break;
       case 'fanout':
         await cmdFanoutRace('fanout', _, flags);

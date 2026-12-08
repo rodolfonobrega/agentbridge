@@ -21,3 +21,22 @@ AgentBridge's `read-only`, `plan`, `edit`, and `full` values are normalized requ
 Grok, Gemini, and Devin's non-full permission modes do not provide an AgentBridge-enforced filesystem/process sandbox. Prompt guidance or the provider's native mode/default may reduce actions, but should not be treated as a hard boundary. Cursor's ask/plan modes and the controls in other harnesses are also not a blanket guarantee against side effects from provider configuration, hooks, MCP servers, or subprocesses.
 
 The CLI protocol and feature set can change. Recheck the installed command's help and its official documentation when updating an adapter; do not copy flags between harnesses. In particular, AgentBridge's `--yolo` option remains Codex-only. For quota reader availability and limitations, see [Provider quota support](PROVIDER_QUOTA_SUPPORT.md).
+
+## History isolation and background services (verified 2026-12-08)
+
+Default calls from the CLI and MCP bridge use `session: ephemeral`. Measured on Windows with the real CLIs, in a fresh temp cwd, before/after the run (`npm run smoke:live` repeats this):
+
+| Agent | Default (`new`) writes to the agent's own history | `ephemeral` | Mechanism |
+|---|---|---|---|
+| claude | yes: `~/.claude/projects/<cwd>/<id>.jsonl` | nothing | `--no-session-persistence` |
+| codex (`exec`) | yes: `~/.codex/sessions/.../rollout-*.jsonl` | nothing | `--ephemeral` |
+| agy | never in the real home (private `HOME`); `new` persists only in `<AGENTBRIDGE_HOME>/agy-store` | nothing | no store is linked into the private home |
+| pi | n/a | not measured: no logged-in provider on the test machine | `--no-session` |
+| opencode | `--archived` + `opencode session delete --standalone` (v2); session deleted after the run (v1) | verified live on v2.4.6 (`npm run smoke:live`) | session deleted after the run |
+
+Background services (do we need `--no-daemon`?):
+
+- **claude**: `claude daemon status` stays `not running` after `-p` runs. Nothing to disable.
+- **codex exec**: `--no-daemon` exists only on the top-level `codex` command; `codex exec` rejects it and runs in-process (it only talks to a shared app-server if `--remote` is passed). The `codex app-server` transport spawns its own private stdio server and does not attach to `~/.codex/app-server-daemon`.
+- **opencode v2**: `opencode run` attaches to a shared background service (`opencode service status`) unless `--standalone` is passed. The adapter detects the major version: v1 uses its own `opencode serve`; v2 uses `opencode run --standalone --format json` with config injected via `OPENCODE_CONFIG_CONTENT`, so it never touches the shared service. The user's global `agentbridge` MCP entry is force-disabled for delegates (it is usually configured with full permissions and would let a read-only delegate escape).
+- **agy / pi**: no background service.

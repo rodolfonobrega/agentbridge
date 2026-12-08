@@ -263,11 +263,17 @@ export async function startUi(o: StartUiOptions = {}): Promise<UiServerResult> {
           error,
           files,
           promptHead,
-          textTail,
+          textTail: trackedTail,
           origin,
           fallback,
           events,
+          result,
         } = r as any;
+        // MCP-bridge runs (runs.ts records) keep the answer in `result`, not in a tracker `textTail`.
+        const textTail =
+          trackedTail ||
+          (typeof result?.text === 'string' && result.text ? result.text.slice(-3000) : undefined) ||
+          (Array.isArray(events) ? events.filter((e: any) => e?.type === 'text' && e.delta).map((e: any) => e.delta).join('').slice(-3000) || undefined : undefined);
         return json(res, 200, {
           id,
           agent,

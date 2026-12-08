@@ -22,7 +22,7 @@ import {
   sendMessage,
   checkMessages,
 } from './runs.js';
-import { resolvePermissionLevel } from '../core/config.js';
+import { resolvePermissionLevel, defaultSessionMode } from '../core/config.js';
 import { AgentError } from '../core/errors.js';
 import { EventQuota } from '../core/events.js';
 import { QuotaWaitState, selectQuotaRoute } from '../quota/routing.js';
@@ -37,9 +37,9 @@ const isEndpoint = (a: string) => !(BUILTIN_AGENTS as readonly string[]).include
 const RANK: Record<string, number> = { 'read-only': 0, plan: 1, edit: 2, full: 3 };
 export const DEFAULT_MODEL: Record<string, string> = {
   claude: 'haiku',
-  codex: 'gpt-5.6-luna',
-  opencode: 'opencode-go/glm-5.3-flash',
-  agy: 'gemini-3.8-flash-low',
+  codex: 'gpt-6-luna',
+  opencode: 'opencode/deepseek-v4.1-flash-free', // free tier; list with `ab models opencode`
+  agy: 'gemini-4-hydrogen-low',
   cursor: 'auto',
   grok: 'grok-4.7',
   gemini: 'gemini-3.5-flash',
@@ -153,7 +153,7 @@ function askSchema(agent: string) {
           description: 'Codex only: run with Codex --yolo, bypassing approval prompts and sandbox restrictions. Requires permissions="full" and the configured operator ceiling.',
         },
         model: { type: 'string', description: 'Default: cheapest model for the agent' },
-        effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] },
+        effort: { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
         permissions: {
           type: 'string',
           enum: ['read-only', 'plan', 'edit', 'full'],
@@ -173,6 +173,8 @@ function askSchema(agent: string) {
         timeoutSeconds: { type: 'number', exclusiveMinimum: 0, description: 'Run lifetime in SECONDS, always (default 300). 2400 = 40 min.' },
         session: {
           type: 'object',
+          description:
+            'Default: ephemeral (isolated, nothing saved in the agent history, no session id returned). Use {mode:"new"} when you will send a follow-up, then {mode:"continue", id} with the returned session id.',
           properties: {
             mode: { type: 'string', enum: ['new', 'ephemeral', 'continue', 'fork'] },
             id: { type: 'string' },
@@ -211,6 +213,18 @@ function askSchema(agent: string) {
         offline: {
           type: 'boolean',
           description: 'Disable web search, web fetch, and external network tools (strict offline / air-gapped mode)',
+        },
+        mode: { type: 'string', enum: ['plan', 'advisor'], description: "Role wrapper: 'plan' = read-only planning (steps, files, risks), 'advisor' = read-only critical second opinion. Ephemeral; permissions can only be narrowed." },
+        compaction: {
+          type: 'object',
+          properties: { auto: { type: 'boolean' }, windowTokens: { type: 'integer', minimum: 10000 } },
+          additionalProperties: false,
+          description: 'Context compaction control. auto:false turns automatic compaction off; windowTokens sets the size compaction is computed against (claude, codex). pi/opencode support auto only; agy refuses.',
+        },
+        disallowedTools: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Tools to switch off for this call (deny list; only narrows permissions). Harness-native names: claude Bash/WebFetch/Write, pi bash/write, opencode bash/webfetch, agy command(*)/write_file(*). Not supported for codex (BAD_OPTION).',
         },
         mcpPassthrough: {
           type: 'array',
@@ -457,9 +471,10 @@ export function prepare(agent: string, args: any, env: NodeJS.ProcessEnv = proce
   const mk = (a: string) => `AGENTBRIDGE_MODEL_${a.toUpperCase()}`;
   const model = args.model ?? env[mk(agent)] ?? (isEndpoint(agent) ? safeEndpointModel(agent, env) : DEFAULT_MODEL[agent]);
   const opts: any = { prompt: args.prompt, permissions: perms, model };
-  for (const k of ['effort', 'cwd', 'session', 'systemPrompt', 'harness', 'offline']) {
+  for (const k of ['effort', 'cwd', 'session', 'systemPrompt', 'harness', 'offline', 'disallowedTools', 'compaction', 'mode']) {
     if (args[k] != null) opts[k] = args[k];
   }
+  if (!opts.session) opts.session = { mode: defaultSessionMode(env) };
   if (quotaPolicy) opts.quotaPolicy = quotaPolicy;
   if (args.dangerouslySkipPermissions === true) opts.dangerouslySkipPermissions = true;
   if (args.yolo === true) opts.yolo = true;
@@ -496,6 +511,7 @@ export function prepare(agent: string, args: any, env: NodeJS.ProcessEnv = proce
     AGENTBRIDGE_DEPTH: String(childDepth),
     AGENTBRIDGE_MAX_DEPTH: String(max),
     AGENTBRIDGE_PERMS: perms,
+    AGENTBRIDGE_PERMS_CEILING: perms,
     AGENTBRIDGE_SUBDELEGATION: String(childAllowsSubdelegation),
     ...models,
   };
@@ -735,7 +751,7 @@ async function executeOne(agent: string, args: any, { env, onEvent, signal }: an
     return {
       agent,
       text: r.text,
-      sessionId: r.sessionId ?? sid ?? null,
+      sessionId: r.sessionId ?? (opts.session?.mode === 'ephemeral' ? null : sid) ?? null,
       promptSha: sha(args.prompt),
       usage: r.usage,
       model: r.model,
@@ -755,6 +771,7 @@ async function executeOne(agent: string, args: any, { env, onEvent, signal }: an
     AGENTBRIDGE_DEPTH: String(childDepth),
     AGENTBRIDGE_MAX_DEPTH: String(max),
     AGENTBRIDGE_PERMS: perms,
+    AGENTBRIDGE_PERMS_CEILING: perms,
     AGENTBRIDGE_SUBDELEGATION: opts.env.AGENTBRIDGE_SUBDELEGATION,
     AGENTBRIDGE_ATTEST_KEY: attestKey(env),
     ...Object.fromEntries(Object.entries(models).map(([name, value]) => [`AGENTBRIDGE_MODEL_${name.toUpperCase()}`, value])),
@@ -839,7 +856,7 @@ async function executeOne(agent: string, args: any, { env, onEvent, signal }: an
     return {
       agent,
       text: r.text,
-      sessionId: r.sessionId ?? sid ?? null,
+      sessionId: r.sessionId ?? (opts.session?.mode === 'ephemeral' ? null : sid) ?? null,
       promptSha: sha(args.prompt),
       usage: r.usage,
       model: r.model,

@@ -47,7 +47,7 @@ from openai import OpenAI
 client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="local-proxy")
 
 response = client.chat.completions.create(
-    model="claude/haiku",  # Or codex/gpt-5.6-luna, agy/gemini-3.8-flash-low, ollama/qwen3
+    model="claude/haiku",  # Or codex/gpt-6-luna, agy/gemini-4-hydrogen-low, ollama/qwen3
     messages=[
         {"role": "system", "content": "You are an expert software engineer."},
         {"role": "user", "content": "Explain how epoll works in Linux kernel."},
@@ -89,7 +89,7 @@ const client = new OpenAI({
 
 async function main() {
   const stream = await client.chat.completions.create({
-    model: 'codex/gpt-5.6-luna',
+    model: 'codex/gpt-6-luna',
     messages: [{ role: 'user', content: 'Generate a binary search implementation with tests.' }],
     stream: true,
   });

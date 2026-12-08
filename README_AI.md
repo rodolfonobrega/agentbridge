@@ -236,7 +236,7 @@ Without a quota policy or a fallback `@N` threshold, AgentBridge uses error-driv
 
 ```bash
 ab run claude "Review and implement this change" --model sonnet --min-remaining-percent 30 \
-  --fallback 'agy@15:gemini-3.8-flash-low,codex@20,ollama:qwen2.5-coder:14b'
+  --fallback 'agy@15:gemini-4-hydrogen-low,codex@20,ollama:qwen2.5-coder:14b'
 ```
 
 Use `check_quota({ agent: 'agy', model: 'claude-sonnet-5-5' })` when checking a model-aware pool. MCP returns a result envelope; inspect `structuredContent` or its text block. Timeout or missing credentials produces an unknown reading, never zero used. `check_quota.thresholdPercent` is a used-percent health threshold; route policies use remaining percent.
@@ -280,7 +280,7 @@ ab serve --port 8787
 ### Modes & Code Examples:
 1. **API mode (default, `/v1/chat/completions`, `/v1/messages`):** an API-shaped request executed by the real CLI (plain chat, tools off). Only HTTP endpoints are called directly:
    - Base URL: `http://127.0.0.1:8787/v1`
-   - Model name: `claude/haiku`, `codex/gpt-5`, `agy/gemini-3.8-flash-low`, `pi/ollama/qwen3:14b`, etc.
+   - Model name: `claude/haiku`, `codex/gpt-5`, `agy/gemini-4-hydrogen-low`, `pi/ollama/qwen3:14b`, etc.
    - The CLI runs behind the scenes with the user's login; sampling parameters are ignored and usage includes CLI overhead. See docs/PROXY.md.
 
    **Python (Official `openai` SDK):**
@@ -303,7 +303,7 @@ ab serve --port 8787
 
    const client = new OpenAI({ baseURL: 'http://127.0.0.1:8787/v1', apiKey: 'not-needed' });
    const response = await client.chat.completions.create({
-     model: 'codex/gpt-5.6-luna',
+     model: 'codex/gpt-6-luna',
      messages: [{ role: 'user', content: 'Generate database migration for PostgreSQL.' }],
    });
    console.log(response.choices[0]?.message?.content);

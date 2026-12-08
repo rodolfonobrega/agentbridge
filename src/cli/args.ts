@@ -35,6 +35,7 @@ export const BOOL = new Set([
   'dangerously-skip-permissions',
   'yolo',
   'offline',
+  'no-auto-compact',
   'isolated',
   'app-server',
   'delete-dir',

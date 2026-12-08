@@ -1,7 +1,7 @@
 console.log([
   '',
   'AgentBridge installed or updated.',
-  'If you installed the agentbridge-delegate skill before, npm does not refresh copies already installed in agent skill folders.',
-  'To refresh the skill, run `ab setup` and choose the skill install option. See the README for details.',
+  'npm does not touch copies of the agentbridge-delegate skill or the *-agent.md subagent files already installed in your agents.',
+  'Run `ab update` so the skill, subagent files and package are all the same version (`ab update --check` only reports).',
   '',
 ].join('\n'));

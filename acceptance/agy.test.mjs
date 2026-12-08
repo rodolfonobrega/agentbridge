@@ -10,7 +10,11 @@ import { randomBytes } from 'node:crypto';
 
 const HOME = realpathSync(mkdtempSync(path.join(tmpdir(), 'ab-agy-test-home-')));
 process.env.AGENTBRIDGE_HOME = HOME;
-const { ask, run, agents } = await import('../dist/index.js');
+const lib = await import('../dist/index.js');
+const { agents } = lib;
+// the library default is ephemeral; these tests exercise persistence, so they opt in to `new` unless a test sets its own session
+const ask = (a, o, ...r) => lib.ask(a, o && !o.session ? { ...o, session: { mode: 'new' } } : o, ...r);
+const run = (a, o, ...r) => lib.run(a, o && !o.session ? { ...o, session: { mode: 'new' } } : o, ...r);
 const agyMod = await import('../dist/adapters/agy.js');
 const { settingsFor, makeHome, destroyHome, findBinary } = agyMod;
 const { runAsSubagent } = await import('../dist/bridge/subagent.js');
@@ -20,7 +24,7 @@ const { resolveModel } = await import('../dist/server/common.js');
 
 const SELF = fileURLToPath(import.meta.url);
 const PROBE = path.join(path.dirname(SELF), '_probe_fixture.mjs');
-const M = 'gemini-3.8-flash-low';
+const M = 'gemini-4-hydrogen-low';
 const T = { timeout: 420000 };
 const installed = !!findBinary();
 const t = (name, fn, o = T) => (installed ? test(name, o, fn) : test(name, { skip: 'agy is not installed' }, fn));
@@ -62,7 +66,7 @@ function mkdirSync0(d) { mkdirSync(d, { recursive: true }); }
 test('registry, routing and option validation (no model call)', async () => {
   assert.ok(agents.names.includes('agy'));
   assert.ok(allTools().some((x) => x.name === 'ask_agy') && allTools().some((x) => x.name === 'dispatch_agy'));
-  assert.deepEqual(resolveModel('agy/gemini-3.8-flash-low'), { agent: 'agy', model: 'gemini-3.8-flash-low', id: 'agy/gemini-3.8-flash-low', canonical: 'agy/gemini-3.8-flash-low', mode: 'api' });
+  assert.deepEqual(resolveModel('agy/gemini-4-hydrogen-low'), { agent: 'agy', model: 'gemini-4-hydrogen-low', id: 'agy/gemini-4-hydrogen-low', canonical: 'agy/gemini-4-hydrogen-low', mode: 'api' });
   assert.equal(resolveModel('ollama/qwen3:14b').agent, 'ollama');
   assert.equal(resolveModel('ollama/qwen3:14b').model, 'qwen3:14b');
   assert.equal(await code(ask('agy', { prompt: 'x', session: { mode: 'fork', id: '00000000-0000-4000-8000-000000000000' } })), 'BAD_OPTION');
@@ -210,7 +214,7 @@ t('sessions survive across processes (a different node process continues the con
   const cwd = dir();
   const a = await ask('agy', { prompt: 'Remember the secret word PAPAYA. Reply only OK.', model: M, cwd, timeoutMs: 200000 });
   const script = path.join(dir(), 'cont.mjs');
-  writeFileSync(script, `import { ask } from ${JSON.stringify(pathToFileURL(path.join(path.dirname(SELF), '..', 'src', 'index.mjs')).href)};\nconst r = await ask('agy', { prompt: 'What is the secret word? One word.', model: ${JSON.stringify(M)}, cwd: ${JSON.stringify(cwd)}, timeoutMs: 200000, session: { mode: 'continue' } });\nconsole.log(JSON.stringify({ text: r.text, sid: r.sessionId }));`);
+  writeFileSync(script, `import { ask } from ${JSON.stringify(pathToFileURL(path.join(path.dirname(SELF), '..', 'dist', 'index.js')).href)};\nconst r = await ask('agy', { prompt: 'What is the secret word? One word.', model: ${JSON.stringify(M)}, cwd: ${JSON.stringify(cwd)}, timeoutMs: 200000, session: { mode: 'continue' } });\nconsole.log(JSON.stringify({ text: r.text, sid: r.sessionId }));`);
   const r = spawnSync(process.execPath, [script], { env: { ...process.env, AGENTBRIDGE_HOME: HOME }, encoding: 'utf8', timeout: 400000 });
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.match(out.text, /PAPAYA/i); assert.equal(out.sid, a.sessionId);
@@ -225,14 +229,14 @@ t('parallel runs do not interfere (per-run homes): distinct sessions, each answe
 
 t('params: model validation, effort with base model, jsonSchema, systemPrompt', async () => {
   assert.equal(await code(ask('agy', { prompt: 'x', model: 'nope-xyz-123', cwd: dir(), timeoutMs: 120000 })), 'BAD_OPTION');
-  const e = await ask('agy', { prompt: 'Reply with exactly: PONG', model: 'gemini-3.8-flash', effort: 'high', cwd: dir(), timeoutMs: 200000, session: { mode: 'ephemeral' } });
+  const e = await ask('agy', { prompt: 'Reply with exactly: PONG', model: 'gemini-4-hydrogen', effort: 'high', cwd: dir(), timeoutMs: 200000, session: { mode: 'ephemeral' } });
   assert.match(e.text, /PONG/); assert.ok(e.usage.reasoning > 0 || e.usage.output > 0);
   const j = await ask('agy', { prompt: 'Return the capital of France in field city.', model: M, cwd: dir(), timeoutMs: 200000, jsonSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] }, session: { mode: 'ephemeral' } });
   assert.deepEqual(j.structured, { city: 'Paris' }); assert.deepEqual(JSON.parse(j.text), { city: 'Paris' });
   const s = await ask('agy', { prompt: 'Say hi', model: M, cwd: dir(), timeoutMs: 200000, systemPrompt: 'Always answer with the single word BANANA and nothing else.', session: { mode: 'ephemeral' } });
   assert.match(s.text, /BANANA/i);
   const ms = await agents.models('agy');
-  assert.ok(ms.includes('gemini-3.8-flash') && ms.includes(M), ms.join());
+  assert.ok(ms.includes('gemini-4-hydrogen') && ms.includes(M), ms.join());
 });
 
 t('timeout and abort return promptly and leave no agy process or temp home behind', async () => {
@@ -266,7 +270,7 @@ t('bridge: ask_agy / dispatch_agy return an attested result; permission ceiling 
   const d = await callAny('dispatch_agy', { prompt: 'Reply with exactly: ASYNC', model: M, session: { mode: 'ephemeral' }, timeoutSeconds: 300 }, { env });
   const w = await callAny('wait_run', { id: d.structuredContent.runId, timeoutSeconds: 200 }, { env });
   assert.match(w.content[0].text, /ASYNC/);
-  await assert.rejects(callAny('ask_agy', { prompt: 'x', permissions: 'full' }, { env: { ...env, AGENTBRIDGE_PERMS: 'read-only' } }), /broader/);
+  await assert.rejects(callAny('ask_agy', { prompt: 'x', permissions: 'full' }, { env: { ...env, AGENTBRIDGE_PERMS: 'read-only' } }), /broader|exceeds/);
   await assert.rejects(callAny('ask_agy', { prompt: 'x' }, { env: { ...env, AGENTBRIDGE_DEPTH: '2' } }), /Recursion guard/);
 });
 
@@ -307,8 +311,8 @@ t('proxy: agy/<model> is served over the OpenAI-compatible API (stream and non-s
 });
 
 // ---------------------------------------------------------------- caller x callee pairs involving agy (secret only the callee can read)
-const CHEAP = { claude: 'haiku', codex: 'gpt-5.6-luna', opencode: 'opencode-go/glm-5.3-flash', agy: M };
-const MODEL_RE = { claude: /haiku/i, codex: /luna/i, opencode: /glm-5\.3-flash/i, agy: /gemini-3\.8-flash/i };
+const CHEAP = { claude: 'haiku', codex: 'gpt-6-luna', opencode: 'opencode/deepseek-v4.1-flash-free', agy: M };
+const MODEL_RE = { claude: /haiku/i, codex: /luna/i, opencode: /glm-5\.3-flash/i, agy: /gemini-4-hydrogen/i };
 const PAIRS = [['agy', 'claude'], ['agy', 'codex'], ['agy', 'opencode'], ['agy', 'agy'], ['claude', 'agy'], ['codex', 'agy'], ['opencode', 'agy']];
 for (const [caller, callee] of PAIRS) {
   t(`pair ${caller} -> ${callee}`, async () => {
@@ -323,7 +327,7 @@ for (const [caller, callee] of PAIRS) {
     assert.ok(r.succeeded, `ask_${callee} must SUCCEED with a VERIFIED server attestation: ${JSON.stringify(r.results.map((x) => x.output)).slice(0, 400)}`);
     assert.ok(r.toolOutput.includes(token), 'tool output must contain the secret only the callee could read');
     assert.ok(r.text.includes(token), `final answer must contain ${token}: ${r.text}`);
-    assert.equal(r.meta.agent, callee); assert.equal(r.meta.depth, 1); assert.ok(r.meta.sessionId);
+    assert.equal(r.meta.agent, callee); assert.equal(r.meta.depth, 1); /* callee runs are ephemeral by default: no resumable session (agy still reports its throwaway conversation id) */
     assert.match(r.meta.model || '', MODEL_RE[callee]);
   });
 }

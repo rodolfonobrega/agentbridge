@@ -14,7 +14,7 @@ import { spawnProc } from '../dist/core/spawn.js';
 import { AgentError } from '../dist/core/errors.js';
 
 const tmp = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'ab-ex-')));
-const M = { claude: 'haiku', codex: 'gpt-5.6-luna', opencode: 'opencode-go/glm-5.3-flash' };
+const M = { claude: 'haiku', codex: 'gpt-6-luna', opencode: 'opencode/deepseek-v4.1-flash-free' };
 
 // ---------- schema: pure logic, no agent ----------
 

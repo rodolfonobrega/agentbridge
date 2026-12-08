@@ -79,7 +79,9 @@ const EFFORT: Record<string, string> = {
   low: 'low',
   medium: 'medium',
   high: 'high',
-  max: 'xhigh',
+  xhigh: 'xhigh',
+  max: 'max',
+  ultra: 'ultra',
 };
 
 export interface ActiveTurnContext {
@@ -154,7 +156,7 @@ export class CodexAppServerDaemon {
       if (!envExtra?.OPENAI_API_KEY && !this.envExtra?.OPENAI_API_KEY) delete env.OPENAI_API_KEY;
       if (!envExtra?.CODEX_API_KEY && !this.envExtra?.CODEX_API_KEY) delete env.CODEX_API_KEY;
 
-      const p = spawnProc('codex', ['app-server'], {
+      const p = spawnProc('codex', ['app-server', ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [])], {
         cwd: this.cwd,
         env,
         keepStdinOpen: true,

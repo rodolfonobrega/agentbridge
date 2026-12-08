@@ -52,7 +52,7 @@ function resetAt(value: unknown): number | null {
 }
 
 function familyForModel(model: string | undefined): 'gemini' | 'claude-gpt' | null {
-  const normalized = (model || 'gemini-3.8-flash-low').trim().toLowerCase();
+  const normalized = (model || 'gemini-4-hydrogen-low').trim().toLowerCase();
   if (/^(gemini(?:[-\s]|$))/.test(normalized)) return 'gemini';
   if (/^(claude(?:[-\s]|$)|gpt(?:[-\s]|$))/.test(normalized)) return 'claude-gpt';
   return null;

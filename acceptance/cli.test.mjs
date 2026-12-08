@@ -11,7 +11,7 @@ import path from 'node:path';
 const CLI = new URL('../dist/cli/main.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const tmp = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'ab-cli-')));
 const PONG = 'reply with exactly PONG';
-const M = { claude: 'haiku', codex: 'gpt-5.6-luna', opencode: 'opencode-go/glm-5.3-flash' };
+const M = { claude: 'haiku', codex: 'gpt-6-luna', opencode: 'opencode/deepseek-v4.1-flash-free' };
 
 function abRaw(args, { input, cwd, timeoutMs = 180000, env } = {}) {
   return new Promise((resolve) => {

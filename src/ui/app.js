@@ -154,7 +154,8 @@ function renderTimeline(sum) {
   const el = clear($('#timeline')), tl = sum.timeline, W = 600, H = 190, P = { l: 34, r: 6, t: 8, b: 20 }, iw = W - P.l - P.r, ih = H - P.t - P.b;
   const tokens = state.metric === 'tokens';
   const val = (b) => (tokens ? [b.tokens, 0] : [b.ok, b.failed]);
-  const max = Math.max(1, ...tl.map((b) => val(b)[0] + val(b)[1]));
+  const max0 = Math.max(1, ...tl.map((b) => val(b)[0] + val(b)[1]));
+  const max = tokens ? max0 : Math.ceil(max0 / 3) * 3; // run counts: 4 whole-number gridlines instead of 1,1,0,0
   const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': tokens ? 'Tokens over time' : 'Runs over time' });
   for (let i = 0; i <= 3; i++) { const y = P.t + ih - (ih * i) / 3; svg.append(sv('line', { class: 'grid', x1: P.l, x2: W - P.r, y1: y, y2: y })); const t = sv('text', { class: 'ax', x: P.l - 4, y: y + 3, 'text-anchor': 'end' }); t.textContent = fmtN((max * i) / 3); svg.append(t); }
   const bw = iw / tl.length;

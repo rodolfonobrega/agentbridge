@@ -17,6 +17,10 @@ Node.js 22 or newer. Linux, macOS and Windows. MIT licensed.
 
 > **Coding agent reading this repository?** Read [README_AI.md](README_AI.md) for operational instructions.
 
+## Plan and advisor modes
+
+`ab plan <agent> "task"` returns a read-only implementation plan; `ab advise <agent> "question"` returns a critical second opinion (same as `--mode plan|advisor` or the MCP `mode` argument). Permissions are only ever narrowed and sessions are ephemeral.
+
 ## Contents
 
 - [Why it exists](#why-it-exists)
@@ -61,7 +65,7 @@ npm ci && npm run build && npm link
 
 You need at least one supported agent CLI installed and logged in (`claude`, `codex`, `opencode`, `agy`, `pi`, ...) or a reachable Ollama server. Missing agents are skipped, not errors.
 
-**Updating.** `npm update -g @rodolfonobrega/agentbridge` updates the package but not copies of the `agentbridge-delegate` skill already installed into agent skill directories. Run `ab setup` and choose the skill option to refresh them. AgentBridge warns on stderr, in interactive use, when an installed copy is stale; it never updates skills or agent configuration on its own.
+**Updating.** Run `ab update`. It updates the global package and then rewrites, with the new version's files, only the `agentbridge-delegate` skill copies and `*-agent.md` subagent files that AgentBridge installed, so package, skill and subagents never drift apart. `ab update --check` only reports. A plain `npm update -g` does not touch installed skills; AgentBridge warns on stderr, in interactive use, when a copy is stale, and never updates skills or agent configuration unless you run `ab update`.
 
 ## Quickstart
 
@@ -92,7 +96,7 @@ const { results } = await fanout(['claude:haiku', 'codex'], { prompt: 'Review sr
 
 **Permissions.** `read-only` (default), `plan`, `edit`, `full`. AgentBridge requests the level through each harness's own controls (Claude permission modes, Codex sandbox modes, OpenCode/pi/agy tool rules). Enforcement strength differs by agent, and generic adapters may rely on prompt guidance, so `read-only` is not an operating-system sandbox. `edit` allows file changes but no shell commands; use `full` for tasks that must run commands. An operator-set ceiling bounds everything, including subagents. See [harness validation](docs/HARNESS_VALIDATION.md).
 
-**Sessions.** `new`, `ephemeral`, `continue` (by id, or latest for the working directory) and `fork` where the agent supports it. The agent's own session store is used, so sessions are visible in that tool's resume list.
+**Sessions.** `ephemeral`, `new`, `continue` (by id, or latest for the working directory) and `fork` where the agent supports it. The CLI (`ab run/ask`) and the MCP bridge default to `ephemeral` (the proxy already does unless you send `x-ab-session`): nothing is written to the agent's own history, and no session id is returned. Ask for `--session new` (MCP: `session: {mode: "new"}`) when you want a follow-up, or set `AGENTBRIDGE_DEFAULT_SESSION=new` to restore persistence as the default. Persisted sessions use the agent's own store and show up in its resume list. The library's `ask()`/`run()` are ephemeral by default too.
 
 **Telemetry.** Runs, tokens, cost and context pressure are recorded locally under `~/.agentbridge/` and shown by `ab ps`, `ab top`, `ab stats` and the dashboard (`ab ui`). See [docs/TELEMETRY.md](docs/TELEMETRY.md).
 
@@ -121,7 +125,7 @@ ab ask codex "Refactor the auth flow" --fallback claude,pi,ollama:qwen2.5-coder:
 
 # Quota-aware: require 30% remaining on the primary, 15% on agy, 20% on codex
 ab run claude "Implement the change" --permissions edit --min-remaining-percent 30 \
-  --fallback 'agy@15:gemini-3.8-flash-low,codex@20,ollama:qwen2.5-coder:14b'
+  --fallback 'agy@15:gemini-4-hydrogen-low,codex@20,ollama:qwen2.5-coder:14b'
 
 # Wait up to 45 minutes for a measured quota reset
 ab run claude "Review the release" --wait-for-quota --max-quota-wait 2700
@@ -139,7 +143,7 @@ ab run claude "Review the release" --wait-for-quota --max-quota-wait 2700
 ab serve --port 8787 --token "$TOKEN"
 ```
 
-`ab serve` exposes the agent CLIs as an OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) HTTP server. Select the harness with the model name: `claude/haiku`, `codex/gpt-5`, `agy/gemini-3.8-flash-low`, `pi/<provider>/<model>`, `opencode/<provider>/<model>`, `ollama/<model>`.
+`ab serve` exposes the agent CLIs as an OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) HTTP server. Select the harness with the model name: `claude/haiku`, `codex/gpt-6-luna`, `agy/gemini-4-hydrogen-low`, `pi/<provider>/<model>`, `opencode/<provider>/<model>`, `ollama/<model>`.
 
 ```python
 from openai import OpenAI

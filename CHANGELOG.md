@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.7.0] - 2026-12-08
+
+### Changed
+- Outdated model ids removed (cursor list, docs, demo data, test candidates, README examples) in favour of the current generation (gpt-6.x, claude 5.5, gemini-4, deepseek-v4.1).
+
+### Added
+- `mode: 'plan' | 'advisor'` (MCP arg, `--mode`, `ab plan <agent>`, `ab advise <agent>`): role wrappers over any agent. plan clamps permissions to `plan`, advisor to `read-only`; both ephemeral, only ever narrow permissions, and prepend a role prompt.
+- `compaction: { auto?, windowTokens? }` (MCP arg, `--no-auto-compact`, `--compact-window N`): claude (DISABLE_AUTO_COMPACT / CLAUDE_CODE_AUTO_COMPACT_WINDOW), codex CLI (model_auto_compact_token_limit), pi (compaction.enabled, auto only), opencode v2 (compaction.auto, auto only); agy/endpoint/acp/codex app-server refuse with BAD_OPTION.
+- opencode v2 live-verified (openrouter/meta/muse-ember): tools T1-T10, read-only/full, disallowedTools, skill hiding (loader, read, glob, list).
+- opencode v2: systemPrompt (via instructions file), --thinking, start+completion tool events, busy/session lock, empty-reply retry and jsonSchema repair turn; read-only denies task/lsp/todowrite. v2 emits whole text parts (no token deltas).
+
+### Fixed
+- **Privilege escalation through the nested bridge:** a `read-only` delegate could call `ask_*` with `permissions: "edit"` and write files, because the nested bridge inherited the operator's `AGENTBRIDGE_PERMS_CEILING`. The nested bridge's ceiling is now pinned to the delegate's own permissions.
+- **UI:** `/api/run/<id>` shows the answer for bridge-dispatched runs; activity chart shows whole-number gridlines.
+- **opencode via the bridge:** "executable not found" when the child env had no PATH.
+- **`ask_agy` / proxy default model:** the default `gemini-3.8-flash-low` no longer exists in `agy models`, so an MCP `ask_agy` without `model` failed with `BAD_OPTION`. The default is now `gemini-4-hydrogen-low`; the model fallback list, quota default and docs match today's list.
+- **agy effort suffix:** `-xhigh` is recognised as an effort suffix (model+effort conflict check and base-model listing).
+
+### Changed
+- **Isolated calls by default.** The CLI (`ab run/ask`) and MCP bridge (`ask_*`, `dispatch_*`) now default to `session: ephemeral` (the proxy already did unless `x-ab-session` is sent): nothing is written to Claude/Codex/pi history and no session id is returned. Pass `session: {mode: "new"}` for follow-ups, or set `AGENTBRIDGE_DEFAULT_SESSION=new` for the old default. The library's `ask()`/`run()` are ephemeral too (explicit `session` still wins).
+- `agentbridge-delegate` skill rewritten (about 70% shorter): sessions, per-agent model/effort table, agy examples, update flow. It carries an `agentbridge-version` marker.
+
+### Added
+- **`disallowedTools`** (library option, MCP argument, `--disallowed-tools a,b`): a per-call deny list that only narrows permissions. Native names per harness: claude `Bash,WebFetch`, pi `bash,write`, opencode `bash,webfetch`, agy `command,write_file(*)`. codex has no per-tool switch and refuses it with BAD_OPTION.
+- **OpenCode v2 support** (`run --standalone --format json`, config injected through `OPENCODE_CONFIG_CONTENT`, ephemeral sessions deleted). The user's global `agentbridge` MCP entry is disabled for delegates (it could re-delegate with full permissions from a read-only run).
+- **Skill hiding for agy/opencode:** workspace skills are hidden from agy delegates (read of `.agents/skills`/`.claude/skills` denied) and opencode (`skill: deny`, `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS`) unless `skills: true`.
+- `npm run ui:visual`: renders `ab ui` in headless Chrome/Edge, asserts on the rendered DOM and saves a screenshot.
+- `ab models <agent>`: the real model ids of an agent.
+- `ab update [--check] [--no-package] [--dry-run]`: updates the global package, then rewrites only AgentBridge-installed skill and `*-agent.md` copies from the new version, keeping the previous contents as `*.bak`.
+- agy short model names: `neon`, `carbon`, `hydrogen` (optionally with `-low|-medium|-high|-xhigh`) expand to `gemini-4-<name>`.
+- `npm run smoke:live`: spends a few tiny requests on the real installed agents (cheapest models) and asserts PONG, that default calls leave no history, that `new` + `continue` work, and that agy temp homes are cleaned up.
+
 ## [0.6.0] - 2026-10-21
 
 ### Diagnostics
@@ -14,7 +46,7 @@
 - **Client tools with `claude/*` in the proxy API mode:** the native tool bridge (`mcpServers` for the `client_tools` MCP stub) was built but never handed to the Claude CLI outside agent mode, so the model answered that the tool was unavailable. It is now forwarded; verified live with `claude/haiku` and covered by `acceptance/proxy-tool-bridge.test.mjs`.
 - Proxy: `resolveModel` routes `cursor/`, `gemini/`, `grok/`, `devin/` and `acp/` models to their own adapter (they used to fall through to opencode); agents without a system-prompt flag (cursor, gemini, devin, grok, acp) now receive the proxy system prompt folded into the prompt; the `NO_TOOLS` instruction is injected once and no longer forbids client-supplied tools.
 - `/v1/models` no longer lists cursor/gemini/grok/devin models when their CLI is not installed.
-- OpenCode: readiness no longer depends on `auth.json` (providers can authenticate by config/env); OpenCode v2 is detected and reported as unsupported; the version check is cached per binary. `ab doctor` no longer marks opencode as not logged in just because `auth.json` is absent.
+- OpenCode: readiness no longer depends on `auth.json` (providers can authenticate by config/env); OpenCode v2 is now supported (`run --standalone --format json`, permissions and MCP via injected config, ephemeral sessions deleted; the user's global agentbridge MCP is disabled for delegates); the version check is cached per binary. `ab doctor` no longer marks opencode as not logged in just because `auth.json` is absent.
 - Codex app-server daemon: camelCase (`commandExecution`, `fileChange`) events are normalized.
 - Context windows (gemini, cursor, grok, devin) and install/login hints cover every builtin agent.
 - npm package excludes research files, dated reports and `scripts/research`.
