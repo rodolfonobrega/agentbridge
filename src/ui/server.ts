@@ -54,7 +54,13 @@ export function summarize(
     byAgent: Record<string, any> = {},
     byOrigin: Record<string, number> = {},
     tools: Record<string, number> = {},
-    timeline = Array.from({ length: buckets }, (_, i) => ({ t: since + i * step, ok: 0, failed: 0, tokens: 0 }));
+    timeline = Array.from({ length: buckets }, (_, i) => ({
+      t: since + i * step,
+      ok: 0,
+      failed: 0,
+      tokens: 0,
+      byAgent: {} as Record<string, { ok: number; failed: number; tokens: number }>,
+    }));
   for (const r of inWin) {
     const a = (byAgent[r.agent] ||= blank());
     byOrigin[r.origin || 'tracker'] = (byOrigin[r.origin || 'tracker'] || 0) + 1;
@@ -74,9 +80,17 @@ export function summarize(
     }
     for (const [n, c] of Object.entries(r.toolsByName || {})) tools[n] = (tools[n] || 0) + (c as number);
     const i = Math.min(buckets - 1, Math.max(0, Math.floor((r.startedAt - since) / step)));
-    if (r.status === 'finished') timeline[i].ok++;
-    else if (FAILED.has(r.status)) timeline[i].failed++;
-    timeline[i].tokens += (r.usage?.input || 0) + (r.usage?.output || 0);
+    const tk = (r.usage?.input || 0) + (r.usage?.output || 0);
+    const ba = (timeline[i].byAgent[r.agent] ||= { ok: 0, failed: 0, tokens: 0 });
+    if (r.status === 'finished') {
+      timeline[i].ok++;
+      ba.ok++;
+    } else if (FAILED.has(r.status)) {
+      timeline[i].failed++;
+      ba.failed++;
+    }
+    timeline[i].tokens += tk;
+    ba.tokens += tk;
   }
   const fin = (t: any) => {
     const d = t.durations.sort((x: number, y: number) => x - y);
