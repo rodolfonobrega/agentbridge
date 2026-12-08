@@ -3,7 +3,7 @@
 //   AGENTBRIDGE_HOME=/tmp/ab-demo node scripts/demo-data.mjs && AGENTBRIDGE_HOME=/tmp/ab-demo ab ui --open
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createTracker, telemetryDir } from '../src/telemetry/stats.mjs';
+import { createTracker, telemetryDir } from '../dist/telemetry/stats.js';
 
 if (!process.env.AGENTBRIDGE_HOME) { console.error('Set AGENTBRIDGE_HOME to a scratch folder first (this writes sample data).'); process.exit(1); }
 const H = 3600_000, now = Date.now();

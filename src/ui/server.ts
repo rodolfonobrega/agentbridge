@@ -6,6 +6,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { statsAsync, loadTrackedRun } from '../telemetry/stats.js';
 import { loadRun, scheduleRetention } from '../bridge/runs.js';
 import { LruMap } from '../core/lru.js';
+import { getProactiveQuotaStatus } from '../quota/index.js';
 import { listCheckpoints, diffCheckpoint, rollbackCheckpoint } from '../extras/checkpoint.js';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
@@ -165,6 +166,9 @@ export async function startUi(o: StartUiOptions = {}): Promise<UiServerResult> {
   const STATS_TTL_MS = Number(env.AGENTBRIDGE_UI_STATS_TTL_MS ?? 3000);
   const statsCache = new LruMap<number, { at: number; body: any }>(16);
   const statsInflight = new Map<number, Promise<any>>();
+  const QUOTA_TTL_MS = Number(env.AGENTBRIDGE_UI_QUOTA_TTL_MS ?? 60_000);
+  let quotaCache2: { at: number; body: any } | null = null;
+  let quotaInflight: Promise<any> | null = null;
   const hostOk = (h?: string) => {
     if (o.allowNonLoopback) return true;
     const m = /^(\[::1\]|[^:]+)(?::(\d+))?$/.exec(h || '');
@@ -219,6 +223,40 @@ export async function startUi(o: StartUiOptions = {}): Promise<UiServerResult> {
       if (FILES[p]) {
         const [f, type] = FILES[p];
         return send(res, 200, req.method === 'HEAD' ? '' : asset(f), type);
+      }
+      if (p === '/api/quota') {
+        const now = Date.now();
+        if (quotaCache2 && now - quotaCache2.at < QUOTA_TTL_MS) return json(res, 200, quotaCache2.body);
+        quotaInflight ??= (async () => {
+          const agents = ['claude', 'codex', 'agy', 'gemini'];
+          const rows = await Promise.all(
+            agents.map(async (agent) => {
+              try {
+                const s: any = await Promise.race([
+                  getProactiveQuotaStatus(agent, undefined, { env, timeoutMs: 8000 }),
+                  new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10_000).unref()),
+                ]);
+                return {
+                  agent,
+                  supported: s.supported !== false,
+                  measured: !!s.measured,
+                  usedPercent: s.measured ? s.usedPercent : null,
+                  secondaryPercent: s.measured ? (s.secondaryPercent ?? null) : null,
+                  windowMinutes: s.windowMinutes || 0,
+                  resetAt: s.resetAt ?? null,
+                  secondaryResetAt: s.secondaryResetAt ?? null,
+                  status: s.status ?? (s.measured ? 'ok' : 'unknown'),
+                };
+              } catch {
+                return { agent, supported: true, measured: false, usedPercent: null, secondaryPercent: null, windowMinutes: 0, resetAt: null, secondaryResetAt: null, status: 'unknown' };
+              }
+            })
+          );
+          const body = { version: 1, at: Date.now(), providers: rows };
+          quotaCache2 = { at: Date.now(), body };
+          return body;
+        })().finally(() => { quotaInflight = null; });
+        return quotaInflight.then((b) => json(res, 200, b), () => json(res, 200, { version: 1, at: Date.now(), providers: [] }));
       }
       if (p === '/api/stats') {
         const sinceMs = Math.min(
