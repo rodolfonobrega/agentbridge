@@ -2,7 +2,7 @@
 name: agentbridge-delegate
 description: Delegate work to other coding agents (Claude Code, Codex, OpenCode, Antigravity/agy, pi, Cursor, Grok, Gemini, Devin, ACP, Ollama endpoints) through the AgentBridge MCP tools (mcp__agentbridge__ask_*, dispatch_*). Use when the user asks for a second opinion, to run something on another agent or model, to run agents in parallel, or when a task should go to a cheaper/different model.
 ---
-<!-- agentbridge-version: 0.8.0 -->
+<!-- agentbridge-version: 0.8.1 -->
 
 # Delegating with AgentBridge
 
