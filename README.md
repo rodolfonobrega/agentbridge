@@ -19,13 +19,20 @@ Node.js 22 or newer. Linux, macOS and Windows. MIT licensed.
 
 ## Plan and advisor modes
 
-`ab plan <agent> "task"` returns a read-only implementation plan; `ab advise <agent> "question"` returns a critical second opinion (same as `--mode plan|advisor` or the MCP `mode` argument). Permissions are only ever narrowed and sessions are ephemeral.
+`ab plan <agent> "task"` returns a step-by-step implementation plan. `ab advise <agent> "question"` returns a short critical second opinion. Both are the same as `--mode plan|advisor` on `ab run`/`ab ask` and as `mode: "plan"|"advisor"` in the library and MCP tools. `plan` caps permissions at `plan`, `advisor` caps them at `read-only`, and both run ephemeral. A `--session continue` or `--session fork` with a mode is rejected.
+
+```bash
+ab plan claude "Design a token refresh flow for the API"
+ab advise codex "Should we split src/auth.ts before adding MFA?"
+ab run claude "Outline the migration steps" --mode plan --model haiku
+```
 
 ## Contents
 
 - [Why it exists](#why-it-exists)
 - [Install](#install)
 - [Quickstart](#quickstart)
+- [Examples](#examples)
 - [Core concepts](#core-concepts)
 - [Agents calling agents (MCP bridge)](#agents-calling-agents-mcp-bridge)
 - [Fallback and quota-aware routing](#fallback-and-quota-aware-routing)
@@ -65,7 +72,7 @@ npm ci && npm run build && npm link
 
 You need at least one supported agent CLI installed and logged in (`claude`, `codex`, `opencode`, `agy`, `pi`, ...) or a reachable Ollama server. Missing agents are skipped, not errors.
 
-**Updating.** Run `ab update`. It updates the global package and then rewrites, with the new version's files, only the `agentbridge-delegate` skill copies and `*-agent.md` subagent files that AgentBridge installed, so package, skill and subagents never drift apart. `ab update --check` only reports. A plain `npm update -g` does not touch installed skills; AgentBridge warns on stderr, in interactive use, when a copy is stale, and never updates skills or agent configuration unless you run `ab update`.
+**Updating.** Run `ab update`. It updates the global package and then rewrites, with the new version's files, only the `agentbridge-delegate` skill copies and `*-agent.md` subagent files that AgentBridge installed, so package, skill and subagents never drift apart. `ab update --check` only reports; add `--no-package` to refresh installed copies without touching the package, or `--dry-run` to preview the refresh. The previous contents are kept next to each file as `*.bak`. A plain `npm update -g` does not touch installed skills; AgentBridge warns on stderr, in interactive use, when a copy is stale, and never updates skills or agent configuration unless you run `ab update`.
 
 ## Quickstart
 
@@ -88,17 +95,77 @@ const { winner } = await race(['claude:haiku', 'codex', 'opencode'], { prompt: '
 const { results } = await fanout(['claude:haiku', 'codex'], { prompt: 'Review src/auth.ts' });
 ```
 
+## Examples
+
+Copy any of these as-is. Each one uses only flags that `ab --help` and `src/index.ts` define.
+
+```bash
+# plan and advisor (read-only, ephemeral)
+ab plan claude "Design token refresh for src/auth.ts"
+ab advise codex "Review this migration plan, list the risks"
+ab run claude "Sketch the API change" --mode plan --model haiku --effort medium
+
+# single runs, sessions and budgets
+ab run claude "Implement cache invalidation" --model haiku --permissions edit --session new
+ab run claude "Answer in the same session" --session continue --session-id <id-from-previous>
+ab ask codex "Fix the flaky test" --permissions full --yolo --worktree --max-cost 0.5 --max-tokens 100000 --max-time 300
+ab run opencode "Explain main.js" --stream --model opencode/deepseek-v4.1-flash-free
+
+# structured output, deny list, compaction control
+ab run claude "Return the result as JSON" --json-schema '{"type":"object","required":["name","age"],"properties":{"name":{"type":"string"},"age":{"type":"number"}}}'
+ab run claude "Review without shell or writes" --disallowed-tools Bash,Write --compact-window 200000 --no-auto-compact
+
+# parallel and multi-agent loops
+ab fanout "Review src/auth.ts" claude:haiku codex --json
+ab race "Summarize README.md" claude:haiku codex --concurrency 2
+ab review codex claude "Add retry with backoff to the fetch logic" --max-turns 3 --strict
+ab ensemble "Propose a migration plan" claude codex agy --judge claude --judge-mode synthesize
+ab pipeline pipeline.json --checkpoint-each --auto-rollback
+
+# quota checks, routing and fallback
+ab quota agy --threshold 80
+ab quota claude --json --account work
+ab run claude "Implement the change" --permissions edit --min-remaining-percent 20 --wait-for-quota --max-quota-wait 600 --fallback codex@15
+
+# models and maintenance
+ab models agy
+ab sessions prune --older-than 30d --dry-run
+ab update --check
+```
+
+From an agent through the MCP bridge:
+
+```js
+// short task, blocking
+const r = await ask_claude({
+  prompt: "Review src/auth.ts for security bugs",
+  permissions: "read-only",
+  session: { mode: "ephemeral" },
+});
+
+// long task, poll in 30-second waits
+const d = await dispatch_codex({ prompt: "Refactor the auth flow", permissions: "edit", timeoutSeconds: 600 });
+const { runId } = d.structuredContent ?? JSON.parse(d.content[0].text);
+let state;
+do {
+  const w = await wait_run({ id: runId, timeoutSeconds: 30 });
+  state = (w.structuredContent ?? {}).state;
+} while (!["done", "error", "cancelled", "lost"].includes(state));
+```
+
+See [docs/REFERENCE.md](docs/REFERENCE.md) for the full option list.
+
 ## Core concepts
 
-**One option set.** `model`, `effort` (`low` to `max`, mapped per agent), `permissions`, `cwd`, `timeoutMs`, `systemPrompt`, `jsonSchema`, `session`, `mcpServers`, `env`, `extraArgs`, `fallback`. Each adapter maps them onto the CLI's own flags; options an agent cannot honor are rejected or reported, not silently dropped.
+One option set. The same for every agent: `model`, `effort` (`low`, `medium`, `high`, `xhigh`, `max` or `ultra`, mapped per agent), `permissions`, `cwd`, `timeoutMs`, `systemPrompt`, `jsonSchema`, `session`, `mcpServers`, `env`, `extraArgs`, `fallback`, `mode`, `compaction` and `disallowedTools`. Each adapter maps them onto the CLI's own flags; options an agent cannot honor are rejected, not silently dropped. `claude`, `pi` and `agy` accept effort up to `max`; `codex` also accepts `ultra`.
 
-**Normalized output.** Streaming events (`text`, `tool`, `usage`, `fallback`, ...) and a final result (`text`, `sessionId`, `usage`, `model`, `structured`, `fallback`). Failures are typed: `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `RATE_LIMITED`, `AGENT_FAILED`. `jsonSchema` output is validated and repaired with one retry.
+Normalized output. Streaming events (`text`, `tool`, `usage`, `fallback`, ...) and a final result (`text`, `sessionId`, `usage`, `model`, `structured`, `fallback`). Failures are typed: `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `RATE_LIMITED`, `AGENT_FAILED`. `jsonSchema` output is validated and repaired with one retry.
 
-**Permissions.** `read-only` (default), `plan`, `edit`, `full`. AgentBridge requests the level through each harness's own controls (Claude permission modes, Codex sandbox modes, OpenCode/pi/agy tool rules). Enforcement strength differs by agent, and generic adapters may rely on prompt guidance, so `read-only` is not an operating-system sandbox. `edit` allows file changes but no shell commands; use `full` for tasks that must run commands. An operator-set ceiling bounds everything, including subagents. See [harness validation](docs/HARNESS_VALIDATION.md).
+Permissions. `read-only` (default), `plan`, `edit`, `full`. AgentBridge requests the level through each harness's own controls (Claude permission modes, Codex sandbox modes, OpenCode/pi/agy tool rules). Enforcement strength differs by agent, and generic adapters may rely on prompt guidance, so `read-only` is not an operating-system sandbox. `edit` allows file changes but no shell commands; use `full` for tasks that must run commands. An operator-set ceiling bounds everything, including subagents. See [harness validation](docs/HARNESS_VALIDATION.md).
 
-**Sessions.** `ephemeral`, `new`, `continue` (by id, or latest for the working directory) and `fork` where the agent supports it. The CLI (`ab run/ask`) and the MCP bridge default to `ephemeral` (the proxy already does unless you send `x-ab-session`): nothing is written to the agent's own history, and no session id is returned. Ask for `--session new` (MCP: `session: {mode: "new"}`) when you want a follow-up, or set `AGENTBRIDGE_DEFAULT_SESSION=new` to restore persistence as the default. Persisted sessions use the agent's own store and show up in its resume list. The library's `ask()`/`run()` are ephemeral by default too.
+Sessions. `ephemeral`, `new`, `continue` (by id, or latest for the working directory) and `fork` where the agent supports it. The CLI (`ab run/ask`) and the MCP bridge default to `ephemeral` (the proxy already does unless you send `x-ab-session`): nothing is written to the agent's own history, and no session id is returned. Ask for `--session new` (MCP: `session: {mode: "new"}`) when you want a follow-up, or set `AGENTBRIDGE_DEFAULT_SESSION=new` to restore persistence as the default. Persisted sessions use the agent's own store and show up in its resume list. The library's `ask()`/`run()` are ephemeral by default too.
 
-**Telemetry.** Runs, tokens, cost and context pressure are recorded locally under `~/.agentbridge/` and shown by `ab ps`, `ab top`, `ab stats` and the dashboard (`ab ui`). See [docs/TELEMETRY.md](docs/TELEMETRY.md).
+Telemetry. Runs, tokens, cost and context pressure are recorded locally under `~/.agentbridge/` and shown by `ab ps`, `ab top`, `ab stats` and the dashboard (`ab ui`). See [docs/TELEMETRY.md](docs/TELEMETRY.md).
 
 ![Dashboard](docs/img/dashboard.png)
 
@@ -112,6 +179,7 @@ const { results } = await fanout(['claude:haiku', 'codex'], { prompt: 'Review sr
 - Delegation depth is capped by `AGENTBRIDGE_MAX_DEPTH` (default 2). A subagent can never exceed its caller's permissions.
 - Results carry an HMAC attestation line (`[agentbridge] ...`); filter it from answer text.
 - `wait_run` blocks at most 30 seconds per call. A wait timeout does not stop the run. There is no completion push: poll until `done`, `error`, `lost` or `cancelled`.
+- `check_quota` reads measured remaining quota before you pick a route. It returns an MCP result envelope; read `structuredContent` or its text block.
 - `send_message`/`check_messages` are a mailbox, not prompt injection into a running agent.
 - Subagents do not inherit the host's MCP servers or skills by default; see [README_AI.md](README_AI.md#6-harness-isolation-mcps-skills--tool-readiness-check).
 
@@ -133,7 +201,8 @@ ab run claude "Review the release" --wait-for-quota --max-quota-wait 2700
 
 - HTTP 429/529 and provider quota errors map to `RATE_LIMITED` (with `retryAfterMs` when known). Change the triggering codes with `--fallback-on`.
 - Measured quota percentages exist for Claude, Codex, Antigravity and, conditionally, Gemini OAuth. Unknown or unsupported measurements never count as available quota. See the [provider support matrix](docs/PROVIDER_QUOTA_SUPPORT.md).
-- Without a quota flag or `@N` threshold, quota is not checked and only errors trigger fallback.
+- Without a quota flag or `@N` threshold, quota is not checked and only errors trigger fallback. With `--wait-for-quota` alone the primary threshold defaults to 20%.
+- `--max-quota-wait` needs a wait or a threshold. `--fallback agent@N:model` also needs a quota policy; otherwise it is rejected before the first run.
 - A run is not retried on another agent after tools have already run under `edit` or `full`, because the work may have been partially applied. The result reports `fallback: { used, attempts, contextLost }`.
 - The same policy is available in the library (`quotaPolicy`), MCP dispatch tools and the proxy.
 
@@ -160,8 +229,6 @@ AgentBridge's proxy is a **harness proxy**: the unit it routes to is an installe
 - **Subscription logins.** Claude and Codex plans are usable through their CLIs but not through the raw API. A provider proxy cannot use them; a harness proxy can. This may conflict with a provider's terms for consumer plans; read [Terms of service](#terms-of-service) before use.
 - **Harness behavior.** Each CLI brings its own agent loop, tools, sandbox and session handling. Agent mode (`/agent/v1`) lets the harness edit files in an isolated git worktree and returns a diff you apply explicitly. Callers that already isolate their own work (an optimizer running one evaluation per folder, for example) can send `x-ab-sandbox: none` to run the harness directly in the folder instead.
 - **One surface for existing software.** Tools that only speak the OpenAI or Anthropic protocol (SDKs, notebooks, evaluation and optimization frameworks, editors) can use any installed harness, with the same fallback and quota policy as the CLI.
-
-What follows from this design, stated plainly:
 
 - Latency includes CLI start-up (seconds).
 - The default API mode is plain chat with the CLI's tools off, but it is still the CLI executing the request, so `temperature`, `top_p`, `seed` and penalties are accepted and ignored (listed in the `x-agentbridge-ignored` response header). `max_tokens` and `stop` are enforced by the proxy approximately.
@@ -201,15 +268,15 @@ Command and option details: [docs/REFERENCE.md](docs/REFERENCE.md).
 | HTTP endpoints | Plain chat, or a harness (`--harness claude\|pi`) for tools | emulated | None unless a harness is used |
 | Proxy | Client function calling | per request or `x-ab-session` | Client-defined tools only |
 
-Cursor, Grok, Gemini, Devin and generic ACP agents are supported through their CLIs when installed. Pass `--offline` (or `offline: true`) to disable network tools where the harness allows. Details and caveats: [docs/REFERENCE.md](docs/REFERENCE.md#web-search-tools-and-network-permissions-across-agents--modes).
+Cursor, Grok, Gemini, Devin and generic ACP agents are supported through their CLIs when installed. The `cursor`/`grok`/`gemini`/`devin` adapters (`src/adapters/cli-json-lines.ts`) accept `new` and `ephemeral` only; `continue` and `fork` throw `BAD_OPTION`, and `offline`, `compaction` and `disallowedTools` are rejected. Pass `--offline` (or `offline: true`) to disable network tools where the harness allows. OpenCode v2 is auto-detected by major version (v1 uses `opencode serve`, v2 uses `opencode run --standalone --format json` and never touches the shared service). Details and caveats: [docs/REFERENCE.md](docs/REFERENCE.md#web-search-tools-and-network-permissions-across-agents--modes).
 
 ## Security and privacy
 
-- **Local only.** There is no remote analytics. Run history, stats and checkpoints are stored under `~/.agentbridge/` and in your repository. The only network traffic is what the agent CLIs and configured endpoints themselves send to their providers.
-- **Dashboard and proxy bind to loopback**, check the `Host` header against DNS rebinding, and accept an optional bearer token (`--token` or `AGENTBRIDGE_TOKEN`). Agent mode refuses to start without a token.
-- **Credentials.** The attestation key reaches subagents through the process environment only, never on disk or in argv.
-- **Defaults are conservative.** Permissions default to `read-only`; widening is explicit.
-- **Process supervision.** Agent stderr is held in a bounded ring buffer, and on timeout or abort the whole process tree is killed (process groups on POSIX, `taskkill /T /F` on Windows).
+- Local only. There is no remote analytics. Run history, stats and checkpoints are stored under `~/.agentbridge/` and in your repository. The only network traffic is what the agent CLIs and configured endpoints themselves send to their providers.
+- Dashboard and proxy bind to loopback, check the `Host` header against DNS rebinding, and accept an optional bearer token (`--token` or `AGENTBRIDGE_TOKEN`). Agent mode refuses to start without a token.
+- Credentials. The attestation key reaches subagents through the process environment only, never on disk or in argv.
+- Defaults are conservative. Permissions default to `read-only`; widening is explicit.
+- Process supervision. Agent stderr is held in a bounded ring buffer, and on timeout or abort the whole process tree is killed (process groups on POSIX, `taskkill /T /F` on Windows).
 
 Threat model and reporting: [SECURITY.md](SECURITY.md).
 

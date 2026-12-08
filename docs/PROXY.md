@@ -12,6 +12,12 @@ ab serve --port 8787 [--token SECRET]
 # OpenAI SDK:    baseURL = http://127.0.0.1:8787/v1
 # Anthropic SDK: baseURL = http://127.0.0.1:8787
 ```
+
+Quota-aware proxy with a fallback chain. The same `--fallback`, `--min-remaining-percent`, `--wait-for-quota` and `--max-quota-wait` flags work on `ab serve` as on `ab run`:
+
+```bash
+ab serve --port 8787 --fallback claude,codex --min-remaining-percent 20 --wait-for-quota --max-quota-wait 600
+```
 Programmatic: `import { startProxy } from '@rodolfonobrega/agentbridge'; const p = await startProxy({ port: 0 });`
 
 ## WARNING: terms of service
@@ -199,7 +205,7 @@ res = client.chat.completions.create(
 ## Parameter mapping
 - `system`/`developer` messages, Anthropic `system`, Responses `instructions` -> agent `systemPrompt`.
 - `reasoning_effort`, `reasoning.effort`, `output_config.effort`, Anthropic `thinking.budget_tokens`, or a model suffix
-  (`claude/sonnet(high)`, `codex/gpt-5(16384)`) -> `effort` (if the agent/model rejects it, it is dropped and the request retried once).
+  (`claude/sonnet(high)`, `codex/gpt-5(16384)`) -> `effort` (`low|medium|high|xhigh|max`; if the agent/model rejects it, it is dropped and the request retried once).
 - `response_format`/`text.format` `json_schema` -> `jsonSchema` (agent permitting); `json_object` -> instruction.
 - `max_tokens` / `max_output_tokens` and `stop` are **enforced by the proxy** (about chars/4 for tokens): the CLI is stopped and the
   reply ends with `finish_reason: length` / `stop_reason: max_tokens` / `stop_sequence`. `temperature`, `top_p`, `seed` and penalties are
