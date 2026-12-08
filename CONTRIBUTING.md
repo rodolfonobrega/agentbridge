@@ -18,7 +18,7 @@ node --test --test-concurrency=1 acceptance/core.test.mjs      # one suite
 npm run accept                                                  # everything
 ```
 
-Live suites make **real** model calls and use your subscriptions. Run them one at a time and use small/cheap models (`haiku`, `gemini-3.8-flash-low`, a cloud model through Ollama). Avoid loading large local models on small machines.
+Live suites make real model calls and use your subscriptions. Run them one at a time and use small/cheap models (`haiku`, `gemini-3.5-flash`, a cloud model through Ollama). Avoid loading large local models on small machines.
 
 ## Project layout
 

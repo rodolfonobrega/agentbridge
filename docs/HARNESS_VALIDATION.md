@@ -22,6 +22,24 @@ Grok, Gemini, and Devin's non-full permission modes do not provide an AgentBridg
 
 The CLI protocol and feature set can change. Recheck the installed command's help and its official documentation when updating an adapter; do not copy flags between harnesses. In particular, AgentBridge's `--yolo` option remains Codex-only. For quota reader availability and limitations, see [Provider quota support](PROVIDER_QUOTA_SUPPORT.md).
 
+## Compaction and deny list
+
+`compaction` (`--compact-window` for `windowTokens`, `--no-auto-compact` for `auto: false`) and `disallowedTools` (`--disallowed-tools a,b`) are rejected, not ignored, when the harness has no switch for them.
+
+| Harness | `compaction.auto` | `compaction.windowTokens` | `disallowedTools` |
+|---|---|---|---|
+| Claude Code | yes | yes | yes (CLI tool names) |
+| Codex (exec) | yes | yes | no (rejected) |
+| Codex (app-server) | no (rejected) | no (rejected) | no (rejected) |
+| OpenCode (v1 and v2) | yes | no (rejected) | yes |
+| agy | no (rejected) | no (rejected) | yes (`command(*)`, `write_file(*)`) |
+| pi | yes | no (rejected) | yes |
+| Cursor, Grok, Gemini, Devin, ACP, HTTP endpoints | no (rejected) | no (rejected) | no (rejected) |
+
+`windowTokens` must be an integer of at least 10000. Codex has no native off switch, so `auto: false` is emulated with a `model_auto_compact_token_limit` value above any window. `disallowedTools` can only narrow what `permissions` allows; it never widens it.
+
+`mode: "plan"` and `mode: "advisor"` (CLI `--mode`, `ab plan` / `ab advise`) only narrow permissions: `plan` caps at `plan`, `advisor` caps at `read-only`. Both force `ephemeral` and prepend the ROLE prompt. They are available on every harness because the cap and prompt are applied by AgentBridge before the adapter runs, even when the harness itself has no plan mode.
+
 ## History isolation and background services (verified 2026-12-08)
 
 Default calls from the CLI and MCP bridge use `session: ephemeral`. Measured on Windows with the real CLIs, in a fresh temp cwd, before/after the run (`npm run smoke:live` repeats this):

@@ -30,6 +30,18 @@ Google's public [Gemini API rate limits](https://ai.google.dev/gemini-api/docs/r
 
 A transient timeout, missing login, or unsupported source produces an unavailable/unknown reading; it does not mean zero used or unlimited. AGY startup can occasionally exceed the query timeout, so a later fresh query may be needed. Unsupported means **unmeasured**, not unlimited. For example, OpenCode at `opencode@20` cannot be used as a percentage-gated route. A supported reader with unavailable credentials or an unavailable measurement is also unknown and cannot satisfy a threshold. A provider without a quota reader can still be configured as the final unmetered fallback without `@N`; a metered route without an override inherits the global threshold.
 
+## Commands
+
+`ab quota [agent]` queries one agent (default `claude` when omitted). Add `--threshold <used-percent>` to change the health threshold, `--json` for machine-readable output, `--account <name>` to query a managed account, and `--token <t>` to pass a token explicitly. `ab account quota [agent] [name]` runs the same check across registered accounts.
+
+```bash
+ab quota agy --threshold 80
+ab quota claude --json --account work
+ab account quota claude
+```
+
+`supportsProactiveQuota()` accepts `claude`, `anthropic`, `codex`, `chatgpt`, `openai`, `agy`, `antigravity` and `gemini` (plus fixtures in tests). Any other name with an explicit `@N` threshold is rejected before the primary starts.
+
 ## Choose quota routing or error fallback
 
 Without `--min-remaining-percent`, `--wait-for-quota`, or a fallback route threshold, AgentBridge does not probe quota; it uses error-driven fallback. The default fallback trigger is `RATE_LIMITED`. `--fallback-on` can add supported error codes such as `TIMEOUT` and `AGENT_FAILED`. Fallback is skipped after the primary has already run tools under `edit` or `full` permissions, to avoid repeating side effects.
@@ -41,4 +53,4 @@ ab run claude "Review and implement this change" --model sonnet --permissions ed
   --fallback 'agy@15:gemini-4-hydrogen-low,codex@20,ollama:qwen2.5-coder:14b'
 ```
 
-Here the primary needs at least 30% remaining. AGY and Codex use their own explicit thresholds; Ollama is a final ungated fallback. For `check_quota`, specify the model when a reader is model-specific, for example `check_quota({ agent: 'agy', model: 'claude-sonnet-5-5' })`; read the MCP result envelope's structured content or text block rather than assuming the tool returns a bare object.
+Here the primary needs at least 30% remaining. AGY and Codex use their own explicit thresholds; Ollama is a final ungated fallback. Add `--wait-for-quota` to wait for a measured reset instead of skipping straight to the next route; the primary threshold then defaults to 20% unless you pass `--min-remaining-percent`. `--max-quota-wait <seconds>` bounds that wait. For `check_quota`, specify the model when a reader is model-specific, for example `check_quota({ agent: 'agy', model: 'claude-sonnet-5-5' })`; read the MCP result envelope's structured content or text block rather than assuming the tool returns a bare object.

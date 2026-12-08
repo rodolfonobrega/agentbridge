@@ -1,21 +1,22 @@
 # README_AI.md — The AI Agent Guide for AgentBridge
 
-> **Target Audience:** This document is written specifically for **AI Agents** (Claude Code, OpenAI Codex, Antigravity, OpenCode, Pi, Cursor, Devin, and autonomous frameworks like GEPA). If you are an AI assistant or autonomous agent operating in or interacting with this codebase, read this document to understand your capabilities, how to use the CLI and MCP tools, how to delegate tasks to subagents, and how to avoid common pitfalls.
+> Target audience: AI agents (Claude Code, OpenAI Codex, Antigravity, OpenCode, Pi, Cursor, Devin) and autonomous frameworks like GEPA that run in or against this codebase. This is how to use the CLI and MCP tools, how to delegate work to subagents, and which mistakes to avoid.
 
 ---
 
 ## 1. Core Philosophy: "O Agent Pode Tudo" (Full Freedom by Default)
 
-AgentBridge is built on the philosophy that autonomous coding agents should not be artificially handcuffed:
-- **`permissions` defaults to `read-only`:** AgentBridge requests the provider's read-only controls where available. Enforcement differs by harness; for some generic CLI adapters, read-only/plan restrictions are prompt guidance or native defaults, not a guaranteed OS-level filesystem or process sandbox. Check the harness validation notes before relying on a boundary.
-- **Elevate deliberately, not arbitrarily:** Request `permissions: "edit"` or `"full"` explicitly when a task needs it, or configure a persistent default via `AGENTBRIDGE_DEFAULT_PERMS` (the installer's `--default-permissions`). The ceiling (`AGENTBRIDGE_PERMS` / `AGENTBRIDGE_PERMS_CEILING`, default `full`) is the hard circuit-breaker no request can exceed.
-- **Fail-safe isolation available on demand:** When safety is needed for risky refactors, AgentBridge provides **Git Checkpoints** (`ab checkpoint`) and **Git Worktrees** (`--worktree`) so you can experiment freely with instant rollback.
+Permissions default to `read-only`. That is the rule in this doc:
+
+- `permissions` defaults to `read-only`. AgentBridge requests the provider's read-only controls where available. Enforcement differs by harness; for some generic CLI adapters, read-only/plan restrictions are prompt guidance or native defaults, not a guaranteed OS-level filesystem or process sandbox. Check the harness validation notes before relying on a boundary.
+- Request `permissions: "edit"` or `"full"` explicitly when a task needs it, or configure a persistent default via `AGENTBRIDGE_DEFAULT_PERMS` (the installer's `--default-permissions`). The ceiling (`AGENTBRIDGE_PERMS` / `AGENTBRIDGE_PERMS_CEILING`, default `full`) is the limit no request can exceed.
+- For risky refactors, take a git checkpoint first (`ab checkpoint`) or run in a worktree (`--worktree`). Both let you roll back.
 
 ---
 
 ## 2. What AgentBridge Is & What It Does
 
-AgentBridge is a unified hub and orchestration bridge that connects every coding agent and LLM installed on the machine:
+AgentBridge connects every coding agent and LLM installed on the machine. One CLI, one MCP bridge, one proxy, one set of git checkpoints cover the lot:
 
 ```
                       ┌────────────────────────────────────────┐
@@ -31,12 +32,12 @@ AgentBridge is a unified hub and orchestration bridge that connects every coding
                       Code      (OAI)               (Dev)  Endpoints
 ```
 
-### Key Capabilities:
-1. **Zero API Keys Needed:** Drives your locally installed agent CLIs (`claude`, `codex`, `opencode`, `agy`, `pi`) using the user's existing consumer/subscription logins (ChatGPT Plus/Pro, Claude Pro/Team/Max, etc.).
-2. **Agent-to-Agent Delegation (MCP Bridge):** Any agent can spawn and control any other agent as a subagent (`ask_codex`, `ask_claude`, `ask_pi`, `ask_cursor`, `ask_ollama`, etc.).
-3. **OpenAI & Anthropic Compatible Proxy (`ab serve`):** Serves local subscriptions as an HTTP API on `http://127.0.0.1:8787/v1` for BYOK (Bring Your Own Key) apps and frameworks (GEPA, Cursor, LibreChat).
-4. **Resilience & Fallbacks:** Automatic detection of rate limits / quota lockouts (`RATE_LIMITED`) and automatic handover to fallback agents.
-5. **Git Checkpoints:** Non-destructive snapshots in hidden git refs (`refs/agentbridge/checkpoints/...`) for 1-second rollbacks of modified and untracked files.
+### Key capabilities:
+1. No API keys. AgentBridge drives the locally installed agent CLIs (`claude`, `codex`, `opencode`, `agy`, `pi`) with the user's existing logins.
+2. Agent-to-agent delegation through the MCP bridge. Any agent can run any other as a subagent (`ask_codex`, `ask_claude`, `ask_pi`, `ask_cursor`, `ask_ollama`, etc.).
+3. OpenAI and Anthropic compatible proxy (`ab serve`). Local subscriptions are exposed as an HTTP API on `http://127.0.0.1:8787/v1` for apps and frameworks that speak those APIs.
+4. Fallbacks. Rate limits and quota lockouts (`RATE_LIMITED`) hand the task to the next agent in the chain.
+5. Git checkpoints. Snapshots live in hidden git refs (`refs/agentbridge/checkpoints/...`) and roll back in about a second.
 
 ---
 
@@ -50,7 +51,7 @@ AgentBridge is a unified hub and orchestration bridge that connects every coding
 | `ab doctor --live` | Probes CLIs and performs a real live test ping on each | Verify that tokens and accounts are currently working |
 | `ab ask <agent> "<prompt>"` | Executes a synchronous run on `<agent>` and prints the output | Quick second opinion or targeted subtask |
 | `ab run <agent> "<prompt>" --stream` | Runs `<agent>` streaming live tokens and tool events | Interactive or detailed executions |
-| `ab run <agent> "<prompt>" --min-remaining-percent 20 --fallback codex,pi` | Routes through the ordered chain using measured quota | Avoid starting on a provider below the threshold |
+| `ab run claude "<prompt>" --min-remaining-percent 20 --fallback codex,pi` | Routes through the ordered chain using measured quota | Avoid starting on a provider below the threshold |
 | `ab run claude "<prompt>" --min-remaining-percent 30 --fallback 'codex@15,ollama:qwen2.5-coder:14b'` | Gives Codex its own 15% threshold; leaves Ollama unmetered | Route-specific quota rules |
 | `ab run codex "<prompt>" --permissions full --yolo` | Requests Codex's native bypass mode | Explicit full permissions; permission ceiling still applies |
 | `ab run claude "<prompt>" --permissions full --dangerously-skip-permissions` | Explicitly adds Claude's literal bypass flag | Only when that extra bypass is intended; rejected up front when running as root (`BAD_OPTION`) |
@@ -64,7 +65,11 @@ AgentBridge is a unified hub and orchestration bridge that connects every coding
 | `ab checkpoint rollback <id>` | Restores repository state to checkpoint (untracked + modified) | If your changes break tests and you need a clean reset |
 | `ab memory add "<rule>"` / `decision` | Records conventions and architectural decisions in project | Enforcing persistent team standards |
 | `ab account list` / `add` / `use` | Manages isolated multiple account profiles per agent CLI | Rotating accounts or multi-identity testing |
-| `ab quota [agent]` | Queries proactive token/time usage limits | Pre-checking quotas before long jobs |
+| `ab quota [agent]` | Queries proactive token/time usage limits; defaults to `claude` when omitted | Pre-checking quotas before long jobs |
+| `ab plan <agent> "<task>"` / `ab advise <agent> "<question>"` | Returns a plan or a short critical opinion; same as `--mode plan|advisor`, ephemeral, permissions narrowed | Design review without edits |
+| `ab models <agent>` | Lists the real model ids for an agent | Pick a model before you run |
+| `ab update [--check] [--no-package] [--dry-run]` | Updates the package and refreshes installed skill and subagent files together | After a release, or when the stale-skill warning appears |
+| `ab sweep` | Deletes expired bridge run records | Clean up `~/.agentbridge/runs` by hand |
 | `ab serve --port 8787` | Starts the OpenAI/Anthropic compat proxy server | Connecting BYOK applications or GEPA |
 | `ab ui --open` | Launches the local telemetry dashboard (`http://127.0.0.1:8788`) | Inspecting real-time tokens, costs, run lineage |
 | `ab install all --permissions full` | Installs/updates the MCP bridge across all agents | Registering MCP server or resetting permission ceiling to full |
@@ -76,7 +81,7 @@ AgentBridge is a unified hub and orchestration bridge that connects every coding
 When the user or another agent asks you to delegate work, use the `agentbridge` MCP tools:
 
 ### Available Tools:
-- **`ask_<agent>(prompt, model?, effort?, permissions?, cwd?, timeoutSeconds?, session?, systemPrompt?, fallback?, fallbackOn?, quotaPolicy?, transport?, harness?, offline?, mcpPassthrough?, skills?, subdelegation?, yolo?, dangerouslySkipPermissions?)`**:
+- **`ask_<agent>(prompt, model?, effort?, permissions?, cwd?, timeoutSeconds?, session?, systemPrompt?, fallback?, fallbackOn?, quotaPolicy?, transport?, harness?, offline?, mcpPassthrough?, skills?, subdelegation?, yolo?, dangerouslySkipPermissions?, mode?, compaction?, disallowedTools?)`**: 
   Synchronous call for short bounded tasks. `subdelegation` defaults to `true`; set it to `false` to prevent the child from spawning further AgentBridge runs.
   Available agents: `ask_claude`, `ask_codex`, `ask_opencode`, `ask_agy`, `ask_pi`, `ask_cursor`, `ask_grok`, `ask_gemini`, `ask_devin`, `ask_acp`, `ask_ollama` (and `ask_<name>` for any custom endpoint). `harness` (`auto|claude|pi|none`) only matters for HTTP endpoints; `offline: true` blocks network tools and MCP passthrough.
   - Use `transport: "app-server"` for Codex to run a persistent warm JSON-RPC daemon (zero cold start, real-time approval handling).
@@ -94,12 +99,14 @@ When the user or another agent asks you to delegate work, use the `agentbridge` 
 - **`checkpoint_create(message, cwd?)`**, **`checkpoint_list(cwd?)`**, **`checkpoint_diff(id, cwd?)`** & **`checkpoint_rollback(id, cwd?)`**:
   Git hidden-ref snapshots callable directly from MCP for fail-safe code modification.
 
-### Delegation Best Practices for Agents:
-1. **Write self-contained prompts:** The subagent does NOT share your conversation history. Provide exact file paths, desired behavior, and constraints.
-2. **Always set `cwd`:** Pass the absolute path of the target repository so the subagent operates in the right directory.
-3. **Pass `permissions: "edit"` or `"full"` when modifying code:** For security, the system default is `read-only`. When delegating tasks that require modifying code, creating files, or executing shell commands, you **must explicitly pass `permissions: "edit"` or `permissions: "full"`**. The permission ceiling defaults to `full`.
-4. **Parallel execution with `dispatch`:** If you need 3 independent tasks done (e.g. tests for module A, B, and C), call `dispatch_*` 3 times and then `wait_run` on each.
-5. **Verify results:** Never blindly accept code claims from a subagent. Inspect the modified files and run test suites before presenting the task as complete to the user.
+Sessions default to `ephemeral` (nothing is written to the agent's own history and no session id is returned). Pass `session: { mode: "new" }` when you want a follow-up and then `session: { mode: "continue", id }` with the returned id. `mode: "plan"` and `mode: "advisor"` force `ephemeral` and narrow permissions. `compaction: { auto, windowTokens }` controls the agent's own compaction; `windowTokens` must be an integer of at least 10000 where supported. `disallowedTools` is a deny list that only narrows what `permissions` allows.
+
+### Delegation best practices
+1. Write self-contained prompts. The subagent does not share your conversation history. Give exact file paths, the wanted behavior, and the constraints.
+2. Always set `cwd`. Pass the absolute path of the target repository.
+3. Pass `permissions: "edit"` or `permissions: "full"` when the task writes code or runs commands. The default is `read-only`. The ceiling defaults to `full`.
+4. Run independent tasks in parallel. For tests in modules A, B and C, call `dispatch_*` three times and `wait_run` on each.
+5. Check the result. Read the modified files and run the test suite before telling the user the task is done.
 
 ### MCP result handling and long tasks
 
@@ -158,13 +165,13 @@ For usage events, `incremental: true` marks a delta to add; an absent or false `
 
 ## 5. The Safety Lock & Permission Ceilings
 
-### Why Safe-by-Default Matters
-Most autonomous agent frameworks run in unrestricted or "yolo" mode by default. This creates catastrophic risk: a routine prompt asking "Audit auth.ts" or an unmonitored subagent hallucination can overwrite working code or run destructive shell scripts.
+### Why safe-by-default matters
+Most autonomous agent frameworks run in unrestricted or "yolo" mode by default. A routine prompt like "audit auth.ts" or a subagent that hallucinates can overwrite working code or run destructive shell scripts.
 
-AgentBridge defaults requested permissions to `read-only`, but the strength of that request depends on the harness:
-1. **Requested by Default (`read-only`):** AgentBridge omits tools or configures native restrictions where supported. Other CLI adapters may only receive prompt guidance or rely on provider defaults; this is not a universal filesystem/process sandbox.
-2. **Intentional Unlocking:** When a subagent needs to modify files or execute build/test commands, you must explicitly pass `permissions: "edit"` or `permissions: "full"`.
-3. **Inviolable Ceiling Circuit-Breaker:** The ceiling defaults to `full`, but if configured to `edit` or `read-only`, no subagent can ever break out of or elevate past that ceiling.
+AgentBridge requests `read-only` by default, but the strength of that request depends on the harness:
+1. Default (`read-only`). AgentBridge omits tools or configures native restrictions where supported. Other CLI adapters may only receive prompt guidance or rely on provider defaults; this is not a universal filesystem/process sandbox.
+2. Unlock explicitly. When a subagent needs to modify files or run build/test commands, pass `permissions: "edit"` or `permissions: "full"`.
+3. Ceiling. The ceiling defaults to `full`. When it is set to `edit` or `read-only`, no subagent can exceed it.
 
 See [Harness validation](docs/HARNESS_VALIDATION.md) for each CLI's verified permission control and what was checked locally. The `--yolo` option is Codex-only; permission names do not imply identical OS-level isolation across harnesses.
 
@@ -189,8 +196,8 @@ permissions "full" exceeds the configured permission ceiling "edit" (increase ce
 ```
 (the same applies against a `"read-only"` ceiling), this means the MCP server in the host agent configuration was previously registered with a restricted ceiling (`AGENTBRIDGE_PERMS` / `AGENTBRIDGE_PERMS_CEILING="edit"` or `"read-only"`).
 
-### How to Fix It:
-Run this command in the terminal to elevate the ceiling to `full`:
+### How to fix it
+Run this command in the terminal to set the ceiling to `full`:
 ```bash
 ab install all --permissions full
 ```
@@ -205,26 +212,24 @@ Once updated, all subagents can freely execute `permissions: "full"`.
 
 ## 6. Harness Isolation: MCPs, Skills & Tool Readiness Check
 
-### Why Subagents Don't Inherit All Host MCPs By Default
+### Why subagents do not inherit host MCPs
 When delegating to subagents via `ask_*` or `dispatch_*`:
-1. **Isolated Sandboxes:** Harnesses like **Pi (`pi`)**, **Claude Code (`claude`)**, and **Antigravity (`agy`)** are spawned inside isolated ephemeral directories.
-2. **Hidden Third-Party MCPs:** By default, their configuration files are replaced with a minimal config that contains **only** the `agentbridge` connection. Local MCP servers (e.g. `rea`, custom database tools) and user plugins/skills in `~/.pi/agent/mcp.json` or `.mcp.json` are **omitted from child runs**.
-3. **Pi Exposure Mode (`direct` vs `deferred`):** If configuring Pi with custom MCP tools, always ensure `"exposure": "direct"`. The `"deferred"` exposure mode does not advertise tool definitions to the LLM.
-4. **Offline and Permission Gates:**
-   - Passing `offline: true` strictly blocks external MCP passthrough.
-   - Restricting permissions to `read-only` or `plan` suppresses mutating tools and arbitrary command execution.
+1. Pi, Claude Code and Antigravity run in isolated ephemeral directories.
+2. By default their config is a minimal one with only the `agentbridge` connection. Local MCP servers (for example `rea`) and user plugins in `~/.pi/agent/mcp.json` or `.mcp.json` do not reach child runs.
+3. Pi exposure. With custom MCP tools in Pi, set `"exposure": "direct"`. The `"deferred"` mode does not advertise tool definitions to the model.
+4. Offline and permission gates. `offline: true` blocks MCP passthrough. `read-only` and `plan` suppress mutating tools and command execution.
 
-### How to Let a Child Use Your MCPs and Skills
-- **Operator (ceiling):** register the bridge with `AGENTBRIDGE_MCP_PASSTHROUGH=rea` (list, or `*`), optionally `AGENTBRIDGE_MCP_SOURCE_DIR` and `AGENTBRIDGE_ENABLE_SKILLS=1`. Without it, nothing is passed.
-- **Caller (per call):** `ask_pi({ prompt, permissions: "edit", mcpPassthrough: ["rea"], skills: true })`. The call can only pick a subset of the operator allowlist.
+### How to let a child use your MCPs and skills
+- Operator (ceiling). Register the bridge with `AGENTBRIDGE_MCP_PASSTHROUGH=rea` (a list, or `*`), optionally `AGENTBRIDGE_MCP_SOURCE_DIR` and `AGENTBRIDGE_ENABLE_SKILLS=1`. Without it, nothing is passed.
+- Caller (per call). `ask_pi({ prompt, permissions: "edit", mcpPassthrough: ["rea"], skills: true })`. The call can pick only a subset of the operator allowlist.
 - Only stdio servers are passed, with `exposure: "direct"`. The project `.mcp.json` (up to the git root) is a source too.
 - Skills: Pi gets your skills linked into its per-run home; project `.agents/skills` / `.claude/skills` are found up to the git root, and uncommitted ones are copied into `--worktree` sandboxes.
 - New accounts (`ab account add`) share skills, prompts, plugins and Codex MCP servers with your main setup but keep their own login (`--no-share` to start empty).
 
-### Pre-Flight Checklist Before Delegating Tasks Needing Special Tools:
-- [ ] **Check with `ab doctor`:** Run `ab doctor` to see all host MCP servers detected across local agent configurations.
-- [ ] **Probe Subagent Tools:** Run `ask_<agent>({ "prompt": "List your available tools", "permissions": "read-only" })` to verify what tools the child agent can see.
-- [ ] **Direct Execution Rule:** If a critical tool (like `rea` or a proprietary browser MCP) is only registered in your host agent and cannot be passed through, execute that task directly in your current session rather than delegating it to an isolated subagent.
+### Pre-flight checklist before delegating tasks that need special tools
+- [ ] Run `ab doctor` and read the host MCP servers it detects.
+- [ ] Run `ask_<agent>({ "prompt": "List your available tools", "permissions": "read-only" })` to check what the child sees.
+- [ ] If a critical tool (like `rea`) is registered only on the host and cannot be passed through, run that task in the current session instead.
 
 ---
 
@@ -244,12 +249,12 @@ Use `check_quota({ agent: 'agy', model: 'claude-sonnet-5-5' })` when checking a 
 
 ## 8. Using Local Endpoints & Models (Ollama, OpenRouter, vLLM)
 
-AgentBridge can run local models (e.g., `qwen2.5-coder`, `glm-5.3-flash:cloud`, `deepseek-r1`) as full coding agents via **harness mode**:
+AgentBridge can run local models (for example `qwen2.5-coder`, `glm-5.3-flash:cloud`, `deepseek-r1`) as full coding agents through a harness:
 
-- **Plain Chat vs Harness:**
+- Plain chat versus harness:
   - A plain endpoint (`ab ask ollama "hello"`) only does text generation with no tool capabilities.
-  - Passing `--permissions full` or `--permissions edit` automatically activates the **agent execution harness** (`claude` or `pi`), giving the local model file editing, bash, grep, and terminal tools!
-- **Example via CLI:**
+  - Passing `--permissions full` or `--permissions edit` activates the agent execution harness (`claude` or `pi`) automatically, so the local model gets file editing, bash and grep.
+- Example via CLI:
   ```bash
   ab run ollama "Fix failing tests in auth.test.ts" --model qwen2.5-coder:32b --permissions full
   ```
@@ -270,17 +275,16 @@ AgentBridge can run local models (e.g., `qwen2.5-coder`, `glm-5.3-flash:cloud`, 
 
 ## 9. The Compat Proxy (`ab serve`) for BYOK & Agentic Frameworks (e.g. GEPA)
 
-If you are integrating AgentBridge with an external BYOK application (Cursor, LibreChat, Continue.dev) or an autonomous prompt optimization engine like **GEPA**:
+Use `ab serve` when you integrate with a BYOK app (Cursor, LibreChat, Continue.dev) or an autonomous prompt optimization engine like GEPA. Start the proxy:
 
-Start the proxy:
 ```bash
 ab serve --port 8787
 ```
 
-### Modes & Code Examples:
-1. **API mode (default, `/v1/chat/completions`, `/v1/messages`):** an API-shaped request executed by the real CLI (plain chat, tools off). Only HTTP endpoints are called directly:
+### Modes and examples
+1. API mode (default, `/v1/chat/completions`, `/v1/messages`): the request is executed by the real CLI in plain chat with tools off. Only HTTP endpoints are called directly:
    - Base URL: `http://127.0.0.1:8787/v1`
-   - Model name: `claude/haiku`, `codex/gpt-5`, `agy/gemini-4-hydrogen-low`, `pi/ollama/qwen3:14b`, etc.
+   - Model name: `claude/haiku`, `codex/gpt-6-luna`, `agy/gemini-4-hydrogen-low`, `pi/ollama/qwen3:14b`, etc.
    - The CLI runs behind the scenes with the user's login; sampling parameters are ignored and usage includes CLI overhead. See docs/PROXY.md.
 
    **Python (Official `openai` SDK):**
@@ -309,8 +313,8 @@ ab serve --port 8787
    console.log(response.choices[0]?.message?.content);
    ```
 
-2. **Agent Mode (`/agent/v1` or model `agent/<agent>/<model>`):**
-   - Executes in an isolated **git worktree** pointing to the workspace folder (`x-ab-cwd`).
+2. Agent mode (`/agent/v1` or model `agent/<agent>/<model>`):
+   - Executes in an isolated git worktree pointing to the workspace folder (`x-ab-cwd`).
    - The agent receives native file-editing tools; permissions default to `edit` and can be raised with the `x-ab-permissions` header (e.g. `full`).
    - Returns structured diffs and run metadata:
      ```json

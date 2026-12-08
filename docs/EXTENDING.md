@@ -43,6 +43,8 @@ Run `<cli> --help` and one real headless call before writing code. The output fo
 
 `src/adapters/agy.ts` is the best worked example of a CLI that is **not** well-behaved: no flag restricts file writes, its config is global, and an unknown session id silently starts a new conversation. It shows how to enforce permissions with a throw-away HOME and per-run rules, how to share state across those homes, and how to verify claims about the CLI before trusting them (every workaround is justified in `acceptance/ADAPTER_NOTES.md`). Probe the CLI with real calls before designing around its documentation.
 
+If the CLI ships incompatible majors, copy the OpenCode pattern: detect the major version once per binary with `<cli> --version`, cache it, and branch the launch path. OpenCode v1 uses `opencode serve` + REST with `OPENCODE_CONFIG_CONTENT`, while v2 uses `opencode run --standalone --format json` so runs never touch the shared background service. Version-specific options (`compaction`, `effort` as a model variant, permission blocks) belong in the version branch and anything the branch cannot express should throw `BAD_OPTION`.
+
 ### 2.2 The contract
 
 Read [CONTRACT.md](../CONTRACT.md). The short version: an adapter is a default export
@@ -55,7 +57,7 @@ export default {
 };
 ```
 
-- `opts` are validated RunOptions (`prompt`, `model`, `effort`, `permissions`, `cwd`, `timeoutMs`, `signal`, `session`, `systemPrompt`, `mcpServers`, `env`, `jsonSchema`, `extraArgs`, `isolated`, plus `fallback`/`fallbackOn`, `images`, `harness`, `offline`, `transport`/`appServer`, `skills`, `mcpPassthrough`, `defaultPermissions`, `writableRoots` — all defined in `src/types/index.ts`). Call `validateOptions(opts)` from `src/index.ts` first.
+- `opts` are validated RunOptions (`prompt`, `model`, `effort`, `permissions`, `cwd`, `timeoutMs`, `signal`, `session`, `systemPrompt`, `mcpServers`, `env`, `jsonSchema`, `extraArgs`, `isolated`, plus `mode`, `compaction`, `disallowedTools`, `fallback`/`fallbackOn`, `quotaPolicy`, `yolo`, `dangerouslySkipPermissions`, `images`, `harness`, `offline`, `transport`/`appServer`, `skills`, `mcpPassthrough`, `defaultPermissions`, `writableRoots` — all defined in `src/types/index.ts`). Call `validateOptions(opts)` from `src/index.ts` first.
 - Yield events built with `ev` from `src/core/events.ts`: `ev.session(id)`, `ev.text(delta)`, `ev.thinking(delta)`, `ev.tool(name, input, output?)`, `ev.usage(input, output, cost?, incremental?)`, `ev.fallback(...)`, `ev.quota(...)`, `ev.error(msg)`, `ev.raw(obj)`.
 - Return `{ text, sessionId, usage:{input,output,cost?}, exitCode, model, durationMs, timedOut:false }`.
 - Throw `AgentError` (`src/core/errors.ts`) with one of `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `AGENT_FAILED`, `RATE_LIMITED`.

@@ -44,6 +44,9 @@ Evaluated after each run: warn/compact/hard yields a `raw` event `{abTelemetry:'
 `autoCompact` at >= compact calls `compact()` and yields `{abTelemetry:'context-compact'}`. `hard` refuses to continue that session (`AgentError AGENT_FAILED`, `.reason==='CONTEXT_HARD_LIMIT'`) or, with `hardAction:'handoff'`, hands off first.
 
 ## Compaction and handoff
+
+The run option `compaction` (`--compact-window` / `--no-auto-compact`, or `compaction: { auto, windowTokens }`) controls the agent's own auto-compaction inside one run and is distinct from the context-policy `autoCompact` on this page, which calls `compact()` between runs. The first is per-run; the second is a policy evaluated after a run finishes. See [Plan, advisor, compaction and deny list](REFERENCE.md#plan-advisor-compaction-and-deny-list).
+
 `compact(sessionId, {agent, method:'auto'|'native'|'summarize'})`:
 - claude: native `/compact` sent through `--resume` (verified: same session id, summary replaces history). `after` is an estimate until the next model call.
 - codex / opencode: no non-interactive compact exists, so summarize-and-continue: HANDOFF from a fork of the session, new session on the same agent (returns the new `sessionId`).
@@ -79,7 +82,7 @@ Other knobs: `AGENTBRIDGE_RETENTION_INTERVAL_MS` (daily timer), `AGENTBRIDGE_COD
 ## Dashboard
 `ab ui [--port 8788] [--open] [--token t] [--host 127.0.0.1] [--allow-non-loopback]` starts a small web server (default http://127.0.0.1:8788) that shows the telemetry described above. It reads the same files as `ab stats` (`runLimit` is raised to 5000 runs) and refreshes every 1.5 s while something runs, 3 s otherwise; it pauses in background tabs.
 
-What is recorded: every run made through the **CLI** (`ab run/ask/fanout/race`), the **proxy**, the **MCP bridge** (`ask_*` as origin `bridge-sync`, `dispatch_*` as `bridge`) and `runWithTelemetry`/`runTracked` in the library. Plain `run()`/`ask()` calls from your own code are *not* recorded; use `runTracked(agent, opts, { origin: 'my-app' })` (records only) or `runWithTelemetry` (records plus hooks and context policy).
+What is recorded: every run made through the **CLI** (`ab run/ask/plan/advise/fanout/race`), the **proxy**, the **MCP bridge** (`ask_*` as origin `bridge-sync`, `dispatch_*` as `bridge`) and `runWithTelemetry`/`runTracked` in the library. Plain `run()`/`ask()` calls from your own code are *not* recorded; use `runTracked(agent, opts, { origin: 'my-app' })` (records only) or `runWithTelemetry` (records plus hooks and context policy). `ephemeral` only means the agent's own history is left alone; the run is still recorded under `~/.agentbridge/telemetry/runs/` when it goes through the CLI, proxy, bridge or the tracked wrappers.
 
 Honest numbers: success rate is `succeeded / (succeeded + failed)` (running and cancelled runs are excluded); cost is the sum of what agents report (Claude does; others stay empty rather than invented); context sizes marked *est.* are estimates; "rescued" counts runs where a `fallback` agent answered after the primary failed.
 
