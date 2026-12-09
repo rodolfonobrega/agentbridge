@@ -55,6 +55,10 @@ This is the best part, and it takes no commands. After `ab setup`, every agent y
 
 The agent reads your real remaining quota, picks who to call, waits when nobody is available and resumes on its own. You do not type a flag.
 
+![Claude Code gets a plain-language quota rule and routes the job from Codex to Antigravity](docs/img/agent-routing.gif)
+
+<sub>The tool calls and results are from a real run, shortened. Codex was under the 50% asked for, so the job went to Antigravity. The prompt shown is one example; the real run used a short test prompt.</sub>
+
 **Stay safe while agents edit your code:**
 
 > Create a checkpoint, let Codex do the refactor with edit permission, and roll back if the tests fail.
