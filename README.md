@@ -2,15 +2,19 @@
 
 ![AgentBridge connecting coding agents](docs/img/hero.png)
 
-One interface for the coding-agent CLIs you already have installed and logged in to: Claude Code, Codex, OpenCode, Antigravity (`agy`), pi and Ollama, plus Cursor, Grok, Gemini, Devin and any Agent Client Protocol agent.
+### Your coding agents, working as one team.
 
-AgentBridge starts the real CLI, normalizes its events, results, errors, sessions and permissions, and gives you the result as a command line, a TypeScript library, an MCP server and an OpenAI/Anthropic-compatible HTTP proxy. It uses each tool's own login, needs no API keys and has no runtime dependencies.
+Tell Claude Code to use Codex. Tell Codex to run OpenCode and Antigravity in parallel while Claude Code reviews as an advisor. Point any OpenAI or Anthropic client at the agents you already pay for, instead of buying API credits.
+
+AgentBridge connects the coding-agent CLIs you already have installed and logged in to (Claude Code, Codex, OpenCode, Antigravity, pi, Ollama, and more). No API keys, no runtime dependencies, one setup command.
+
+![A Codex session delegating to OpenCode, Antigravity and Claude Code in parallel](docs/img/orchestration.gif)
+
+<sub>Illustrative animation of a real workflow. Every tool name in it is real.</sub>
 
 ```bash
-ab ask claude "Review src/auth.ts for security bugs"
-ab ask codex  "Write tests for it" --permissions edit
-ab ask claude "Large refactor" --fallback codex,pi       # the next agent takes over on a rate limit
-ab race "Fix the flaky test" claude:haiku codex opencode  # first accepted answer wins
+npm install -g @rodolfonobrega/agentbridge
+ab setup        # finds your agents, wires them together. About a minute.
 ```
 
 Node.js 22 or newer. Linux, macOS and Windows. MIT licensed.
@@ -19,109 +23,50 @@ Node.js 22 or newer. Linux, macOS and Windows. MIT licensed.
 
 ## Contents
 
-[Why](#why-agentbridge) · [Install](#install) · [Quickstart](#quickstart) · [What you can do](#what-you-can-do) · [Three ways to use it](#three-ways-to-use-it) · [Key concepts](#key-concepts) · [Supported agents](#supported-agents) · [Security](#security-and-privacy) · [Docs](#documentation)
+[Just ask your agent](#just-ask-your-agent) · [Use agents instead of paid API calls](#use-your-agents-instead-of-paid-api-calls) · [Features](#features-that-make-the-difference) · [Install](#install) · [Command line](#command-line-and-library) · [Concepts](#key-concepts) · [Supported agents](#supported-agents) · [Security](#security-and-privacy) · [Docs](#documentation)
 
-## Why AgentBridge
+## Just ask your agent
 
-Every coding-agent CLI has its own flags, config directories, session model, permission model and output format. Combining them means shell glue, and when one hits a usage limit mid-task you start over in another tool.
+This is the best part, and it takes no commands. After `ab setup`, every agent you use (Claude Code, Codex, OpenCode, Antigravity, pi) can call the others as tools. You talk to the one you like, in plain language, and it delegates.
 
-AgentBridge puts one contract in front of all of them:
+**In Claude Code:**
 
-- One command, library call or MCP tool drives any agent with the same options (`model`, `effort`, `permissions`, `session`, `timeoutMs`, `cwd`).
-- An agent can hand work to another agent as a subagent, and permissions can only narrow along the way.
-- A task moves to the next agent in a chain when the first one is rate limited or out of quota.
-- Software that speaks the OpenAI or Anthropic API can use an agent harness as its backend.
-- A local dashboard shows what ran, what it cost and how much subscription quota is left.
+> Ask Codex to review the diff I just made and tell me what it would change.
 
-## Install
+> Use OpenCode with a free model to write docstrings for every file in `src/utils`. Start one run per folder and run them in parallel.
 
-```bash
-npm install -g @rodolfonobrega/agentbridge     # provides `ab` and `agentbridge`
-# or, without installing:
-npx @rodolfonobrega/agentbridge setup
-```
+> Get a second opinion from Antigravity on this migration plan. Read-only: it must not touch any file.
 
-You need at least one supported agent CLI installed and logged in, or a reachable Ollama server. Missing agents are skipped. To build from source: `git clone`, then `npm ci && npm run build && npm link`.
+> Have Codex and OpenCode each try to fix the failing test, then compare their answers and apply the better one.
 
-To update, run `ab update`. It updates the package and the skill and subagent files AgentBridge installed, so they stay on the same version. Details: [docs/EXAMPLES.md](docs/EXAMPLES.md#updating).
+**In Codex** (GPT as the orchestrator):
 
-## Quickstart
+> You are the lead. Have OpenCode implement the feature, have Antigravity write the tests, and ask Claude Code to act as an advisor on the design before you merge anything. Run the three at the same time.
 
-```bash
-ab setup            # finds installed agents, installs the MCP bridge and skill, sets a permission ceiling
-ab doctor           # checks each CLI, login and model list; add --live for one tiny real call per agent
-ab ask claude "Reply with exactly: PONG"
-ab run opencode "Explain main.js" --stream
-```
+**On quota and safety** (works from any agent):
 
-From code:
+> Check how much quota I have left on Claude, Codex and Antigravity, then send the long refactor to whichever has the most room.
 
-```js
-import { ask, race, fanout } from '@rodolfonobrega/agentbridge';
+> Create a checkpoint, let Codex do the refactor with edit permission, and roll back if the tests fail.
 
-const r = await ask('claude', { prompt: 'Say hi', model: 'haiku' });
-console.log(r.text, r.usage, r.sessionId);
+### What happens behind the scenes
 
-const { winner } = await race(['claude:haiku', 'codex', 'opencode'], { prompt: 'Name three primes' });
-const { results } = await fanout(['claude:haiku', 'codex'], { prompt: 'Review src/auth.ts' });
-```
+1. `ab setup` registers an MCP server and a small skill with each agent you have. Nothing else to configure.
+2. The host agent gets tools such as `ask_codex`, `dispatch_opencode`, `wait_run`, `check_quota` and the checkpoint tools. `dispatch_*` starts a run and returns at once, so the host can run several agents in parallel.
+3. Each delegate is the real CLI, with its own login and its own strengths. Ask for `mode: "advisor"` and it gives a read-only critique; ask for `mode: "plan"` and it returns a plan.
+4. Permissions can only narrow down the chain, and delegation depth is capped (default 2), so a subagent never gets more power than the agent that called it.
 
-More copy-paste recipes: [docs/EXAMPLES.md](docs/EXAMPLES.md).
+Want the exact tool list? See [Agents calling agents](#agents-calling-agents-mcp-bridge) and [docs/EXAMPLES.md](docs/EXAMPLES.md).
 
-## What you can do
+## Use your agents instead of paid API calls
 
-| I want to | Use |
-|---|---|
-| Ask one agent | `ab ask <agent> "..."`, `ab run <agent> "..." --stream` |
-| Get a plan or a second opinion | `ab plan <agent> "..."`, `ab advise <agent> "..."` (read-only, ephemeral) |
-| Ask several agents at once | `ab fanout` (all answers), `ab race` (first accepted answer) |
-| Cross-check agents | `ab review` (review loop), `ab ensemble` (vote with a judge) |
-| Survive rate limits | `--fallback a,b`, `--min-remaining-percent`, `--wait-for-quota` ([details](#fallback-and-quota-routing)) |
-| Check subscription quota | `ab quota <agent>`, or the dashboard |
-| Keep my working tree safe | `--worktree`, `ab checkpoint create\|list\|diff\|rollback` |
-| Fix failing tests automatically | `ab fix <agent> "<test command>"` |
-| Run a multi-step workflow | `ab pipeline pipeline.json` (DAG of steps, optional checkpoints) |
-| Limit cost and time | `--max-cost`, `--max-tokens`, `--max-time` |
-| Continue a chat in another agent | `ab handoff <session> --to <agent>` |
-| Add my own HTTP model | `ab endpoint add <name> <url>` (Ollama is built in) |
-| Use separate logins | `ab account ...` (isolated config per login) |
-| Share project conventions | `ab memory ...` (injected into prompts) |
-| Watch what is running | `ab ps`, `ab top`, `ab stats`, `ab ui` ([dashboard](#dashboard)) |
+If you already pay for Claude Code or Codex, you hold a lot of capacity that normal API clients cannot use. `ab serve` opens it up: it exposes your agents as an OpenAI-compatible and Anthropic-compatible server, so existing software can use them with a one-line change.
 
-Every command and option: [docs/REFERENCE.md](docs/REFERENCE.md).
-
-### Dashboard
-
-`ab ui` opens a local dashboard: live runs, activity by agent, tokens, context pressure, tools, a runs table and your remaining subscription quota. Each agent has its own colour.
-
-![Dashboard](docs/img/dashboard.png)
-
-<sub>Shown with sample data from `scripts/demo-data.mjs`. More in [docs/TELEMETRY.md](docs/TELEMETRY.md).</sub>
-
-## Three ways to use it
-
-### 1. Command line and library
-
-The commands above. Same options everywhere, typed errors, streaming events, structured output validated against a JSON schema.
-
-### 2. Agents calling agents (MCP bridge)
-
-`ab install <target>` registers an MCP server with Claude Code, Codex, OpenCode, Antigravity, pi, Cursor, VS Code, Zed, Windsurf or Claude Desktop (`ab install all` for every installed one). The host agent then gets `ask_<agent>` (blocking) and `dispatch_<agent>` (returns a run id) tools, plus `wait_run`, `check_run`, `cancel_run`, `check_quota` and others.
-
-- Install scope defaults to the current project; `--scope user` installs globally.
-- Delegation depth is capped by `AGENTBRIDGE_MAX_DEPTH` (default 2). A subagent never exceeds its caller's permissions.
-- `wait_run` blocks for at most 30 seconds per call. A wait timeout does not stop the run; poll until `done`, `error`, `lost` or `cancelled`.
-- Subagents do not inherit the host's MCP servers or skills by default ([README_AI.md](README_AI.md#6-harness-isolation-mcps-skills--tool-readiness-check)).
-
-The bundled `agentbridge-delegate` skill teaches host agents to use these tools. MCP examples: [docs/EXAMPLES.md](docs/EXAMPLES.md).
-
-### 3. HTTP proxy (`ab serve`)
+![Software on the left talks to AgentBridge, which runs the agents you are logged in to](docs/img/proxy.svg)
 
 ```bash
 ab serve --port 8787 --token "$TOKEN"
 ```
-
-It exposes the agent CLIs as an OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) server. Pick the harness with the model name: `claude/haiku`, `codex/gpt-6-luna`, `agy/gemini-4-hydrogen-low`, `pi/<provider>/<model>`, `opencode/<provider>/<model>`, `ollama/<model>`.
 
 ```python
 from openai import OpenAI
@@ -129,21 +74,39 @@ client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="local")
 client.chat.completions.create(model="claude/haiku", messages=[{"role": "user", "content": "Hello"}])
 ```
 
-This is a harness proxy, not a provider proxy. Gateways like LiteLLM translate one API into many providers' HTTP APIs and need a key per provider. AgentBridge runs the installed CLI for each request, with the login that CLI already has. That gives you:
+Pick the agent with the model name: `claude/haiku`, `codex/gpt-6-luna`, `agy/gemini-4-hydrogen-low`, `pi/<provider>/<model>`, `opencode/<provider>/<model>`, `ollama/<model>`. Both `/v1/chat/completions` and `/v1/responses` (OpenAI), and `/v1/messages` (Anthropic) are served.
 
-- Subscription logins. Plans that work through a CLI but not through the raw API (read [Terms of service](#terms-of-service) first).
-- Harness behaviour. Each CLI brings its own agent loop, tools and sandbox. Agent mode (`/agent/v1`) lets the harness edit files in an isolated git worktree and returns a diff you apply yourself. It requires `--token`.
-- Sessions. Send `x-ab-session: <id>` and the proxy resumes the CLI session and sends only the new turns.
+What this gets you:
 
-Limits: latency includes CLI start-up (seconds); `temperature`, `top_p`, `seed` and penalties are accepted and ignored (listed in the `x-agentbridge-ignored` header); client tool calls work, but replies are buffered, not streamed. If you have API keys and want a high-throughput gateway, use a provider proxy. Full reference: [docs/PROXY.md](docs/PROXY.md).
+- **No new API bill for the same job.** Scripts, notebooks, evaluation and optimizer frameworks, and editors that only speak the OpenAI or Anthropic protocol run on the subscriptions and free tiers you already have.
+- **Real agents, not just models.** Agent mode (`/agent/v1`) lets the harness edit files in an isolated git worktree and returns a diff you apply yourself. It requires `--token`.
+- **It keeps going.** The same fallback and quota policy as the CLI applies: when one agent hits its limit, the next one answers.
+- **Sessions that resume.** Send `x-ab-session: <id>` and the proxy continues the CLI session and sends only the new turns.
 
-## Key concepts
+Be aware of the trade-offs: latency includes CLI start-up (seconds), sampling parameters such as `temperature` are accepted and ignored, and replies with client tool calls are buffered instead of streamed. If you need a high-throughput gateway to raw model endpoints, use a provider proxy. This is a **harness proxy**: the unit it routes to is an installed agent, not a model endpoint. Full reference: [docs/PROXY.md](docs/PROXY.md).
 
-- One option set for every agent. `model`, `effort`, `permissions`, `cwd`, `timeoutMs`, `systemPrompt`, `jsonSchema`, `session`, `mcpServers`, `env`, `extraArgs`, `fallback`, `mode`, `compaction`, `disallowedTools`. Each adapter maps them to the CLI's own flags. An option an agent cannot honor is reported as an error.
-- Permissions. `read-only` (default), `plan`, `edit`, `full`. `edit` changes files but runs no shell commands; `full` is for tasks that must run commands. An operator-set ceiling bounds everything, subagents included. Enforcement differs by agent and `read-only` is not an operating-system sandbox ([harness validation](docs/HARNESS_VALIDATION.md)).
-- Sessions. `ephemeral` (default for the CLI, MCP, library and proxy), `new`, `continue` and `fork` where the agent supports it. Ephemeral runs write nothing to the agent's own history. Use `--session new` for follow-ups, or set `AGENTBRIDGE_DEFAULT_SESSION=new`.
-- Output and errors. Streaming events (`text`, `tool`, `usage`, `fallback`) and a final result (`text`, `sessionId`, `usage`, `model`, `structured`). Failures are typed: `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `RATE_LIMITED`, `AGENT_FAILED`.
-- Telemetry stays local. Runs, tokens, cost and context pressure are stored under `~/.agentbridge/`.
+> **Check your provider's terms.** Some providers restrict automated use of consumer or subscription plans. Use this for personal, local work and do not expose the proxy to other people. See [Terms of service](#terms-of-service).
+
+## Features that make the difference
+
+| | |
+|---|---|
+| **Agents calling agents** | Ask any agent to use another, in plain language. GPT can lead OpenCode and Antigravity while Claude Code advises. [Jump to it](#just-ask-your-agent) |
+| **Never stop at a rate limit** | `--fallback codex,pi`: when the first agent is rate limited, the next one takes over. Quota-aware routing checks remaining quota before it picks an agent. |
+| **Know your quota** | Remaining 5-hour and weekly quota for Claude Code, Codex and Antigravity, in the CLI (`ab quota`), in the MCP tools and in the dashboard. |
+| **Race, vote, review** | `ab race` (first accepted answer wins), `ab fanout` (all answers), `ab ensemble` (agents vote, a judge decides), `ab review` (one agent codes, another reviews). |
+| **Safe to let loose** | Read-only by default. `--worktree` runs an agent in a throwaway copy. Checkpoints snapshot your repo in hidden git refs and roll back in one command. |
+| **Self-healing tests** | `ab fix codex "npm test"` edits until the tests pass, and rolls back if it cannot. |
+| **Workflows as data** | `ab pipeline` runs a graph of agent steps in parallel waves, with a checkpoint and optional rollback per wave. |
+| **A dashboard you will keep open** | `ab ui`: live runs, activity by agent, tokens, context pressure and quota. Every agent keeps its own colour. |
+| **Plan and advise on demand** | `ab plan` and `ab advise` give you a plan or a critical second opinion from any agent, read-only. |
+| **Your own models too** | Any OpenAI- or Anthropic-compatible URL becomes a tool: `ab endpoint add`. Ollama is built in. |
+
+### Dashboard
+
+![Dashboard](docs/img/dashboard.png)
+
+<sub>`ab ui`, shown with sample data from `scripts/demo-data.mjs`. More in [docs/TELEMETRY.md](docs/TELEMETRY.md).</sub>
 
 ### Fallback and quota routing
 
@@ -164,6 +127,76 @@ ab run claude "Review the release" --wait-for-quota --max-quota-wait 2700
 - Without a quota flag or `@N` threshold, only errors trigger fallback. `--wait-for-quota` alone defaults the primary threshold to 20%.
 - A run is not retried on another agent after tools already ran under `edit` or `full`, because work may be half applied. The result reports `fallback: { used, attempts, contextLost }`.
 - The same policy exists in the library (`quotaPolicy`), the MCP dispatch tools and the proxy.
+
+## Install
+
+```bash
+npm install -g @rodolfonobrega/agentbridge     # provides `ab` and `agentbridge`
+# or, without installing:
+npx @rodolfonobrega/agentbridge setup
+```
+
+You need at least one supported agent CLI installed and logged in, or a reachable Ollama server. Missing agents are skipped. To build from source: `git clone`, then `npm ci && npm run build && npm link`.
+
+```bash
+ab setup            # finds installed agents, installs the MCP bridge and skill, sets a permission ceiling
+ab doctor           # checks each CLI, login and model list; add --live for one tiny real call per agent
+ab ask claude "Reply with exactly: PONG"
+```
+
+To update, run `ab update`. It updates the package and the skill and subagent files AgentBridge installed, so they stay on the same version. Details: [docs/EXAMPLES.md](docs/EXAMPLES.md#updating).
+
+## Command line and library
+
+The same power without an agent in the middle:
+
+```bash
+ab ask claude "Review src/auth.ts for security bugs"
+ab ask codex  "Write tests for it" --permissions edit
+ab ask claude "Large refactor" --fallback codex,pi        # the next agent takes over on a rate limit
+ab race "Fix the flaky test" claude:haiku codex opencode   # first accepted answer wins
+ab plan claude "Design a token refresh flow for the API"   # read-only plan
+```
+
+```js
+import { ask, race, fanout } from '@rodolfonobrega/agentbridge';
+
+const r = await ask('claude', { prompt: 'Say hi', model: 'haiku' });
+console.log(r.text, r.usage, r.sessionId);
+
+const { winner } = await race(['claude:haiku', 'codex', 'opencode'], { prompt: 'Name three primes' });
+const { results } = await fanout(['claude:haiku', 'codex'], { prompt: 'Review src/auth.ts' });
+```
+
+| I want to | Use |
+|---|---|
+| Ask one agent | `ab ask <agent> "..."`, `ab run <agent> "..." --stream` |
+| Limit cost and time | `--max-cost`, `--max-tokens`, `--max-time` |
+| Keep my working tree safe | `--worktree`, `ab checkpoint create\|list\|diff\|rollback` |
+| Continue a chat in another agent | `ab handoff <session> --to <agent>` |
+| Use separate logins | `ab account ...` (isolated config per login) |
+| Share project conventions | `ab memory ...` (injected into prompts) |
+| Watch what is running | `ab ps`, `ab top`, `ab stats`, `ab ui` |
+
+Every command and option: [docs/REFERENCE.md](docs/REFERENCE.md). Copy-paste recipes: [docs/EXAMPLES.md](docs/EXAMPLES.md).
+
+### Agents calling agents (MCP bridge)
+
+`ab install <target>` registers the MCP server with Claude Code, Codex, OpenCode, Antigravity, pi, Cursor, VS Code, Zed, Windsurf or Claude Desktop (`ab install all` for every installed one). `ab setup` does this for you.
+
+- The host agent gets `ask_<agent>` (blocking) and `dispatch_<agent>` (returns a run id), plus `wait_run`, `check_run`, `cancel_run`, `check_quota` and others.
+- Install scope defaults to the current project; `--scope user` installs globally.
+- Delegation depth is capped by `AGENTBRIDGE_MAX_DEPTH` (default 2). A subagent never exceeds its caller's permissions.
+- `wait_run` blocks for at most 30 seconds per call. A wait timeout does not stop the run; poll until `done`, `error`, `lost` or `cancelled`.
+- Subagents do not inherit the host's MCP servers or skills by default ([README_AI.md](README_AI.md#6-harness-isolation-mcps-skills--tool-readiness-check)).
+
+## Key concepts
+
+- One option set for every agent. `model`, `effort`, `permissions`, `cwd`, `timeoutMs`, `systemPrompt`, `jsonSchema`, `session`, `mcpServers`, `env`, `extraArgs`, `fallback`, `mode`, `compaction`, `disallowedTools`. Each adapter maps them to the CLI's own flags. An option an agent cannot honor is reported as an error, never silently dropped.
+- Permissions. `read-only` (default), `plan`, `edit`, `full`. `edit` changes files but runs no shell commands; `full` is for tasks that must run commands. An operator-set ceiling bounds everything, subagents included. Enforcement differs by agent and `read-only` is not an operating-system sandbox ([harness validation](docs/HARNESS_VALIDATION.md)).
+- Sessions. `ephemeral` (default for the CLI, MCP, library and proxy), `new`, `continue` and `fork` where the agent supports it. Ephemeral runs write nothing to the agent's own history. Use `--session new` for follow-ups, or set `AGENTBRIDGE_DEFAULT_SESSION=new`.
+- Output and errors. Streaming events (`text`, `tool`, `usage`, `fallback`) and a final result (`text`, `sessionId`, `usage`, `model`, `structured`). Failures are typed: `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `RATE_LIMITED`, `AGENT_FAILED`.
+- Telemetry stays local. Runs, tokens, cost and context pressure are stored under `~/.agentbridge/`.
 
 ## Supported agents
 
