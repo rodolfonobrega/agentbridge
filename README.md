@@ -27,9 +27,9 @@ Node.js 22 or newer. Linux, macOS and Windows. MIT licensed.
 
 ## Just ask your agent
 
-This is the best part, and it takes no commands. After `ab setup`, every agent you use (Claude Code, Codex, OpenCode, Antigravity, pi) can call the others as tools. You talk to the one you like, in plain language, and it delegates.
+The first prompts below use Claude Code, but it works the same from any agent. This is the best part, and it takes no commands. After `ab setup`, every agent you use (Claude Code, Codex, OpenCode, Antigravity, pi) can call the others as tools. You talk to the one you like, in plain language, and it delegates.
 
-**In Claude Code:**
+### Ask one agent to use another
 
 > Ask Codex to review the diff I just made and tell me what it would change.
 
@@ -39,11 +39,15 @@ This is the best part, and it takes no commands. After `ab setup`, every agent y
 
 > Have Codex and OpenCode each try to fix the failing test, then compare their answers and apply the better one.
 
-**In Codex** (GPT as the orchestrator):
+### Let one agent run the others
+
+For example, Codex (GPT) as the orchestrator:
 
 > You are the lead. Have OpenCode implement the feature, have Antigravity write the tests, and ask Claude Code to act as an advisor on the design before you merge anything. Run the three at the same time.
 
-**Tell the agent your quota rules. It handles the rest.** Say it in plain words, from Claude Code, Codex or any other agent:
+### Tell it your quota rules
+
+Say it in plain words, from Claude Code, Codex or any other agent. The agent handles the rest:
 
 > Use Codex for this review if it has quota. If not, use Antigravity. If neither has any, wait until one of them is back, then continue.
 
@@ -59,7 +63,7 @@ The agent reads your real remaining quota, picks who to call, waits when nobody 
 
 <sub>The tool calls and results are from a real run, shortened. Codex was under the 50% asked for, so the job went to Antigravity. The prompt shown is one example; the real run used a short test prompt.</sub>
 
-**Stay safe while agents edit your code:**
+### Stay safe while agents edit your code
 
 > Create a checkpoint, let Codex do the refactor with edit permission, and roll back if the tests fail.
 
@@ -170,10 +174,6 @@ Know the trade-offs: latency includes CLI start-up (seconds), sampling parameter
 ### Fallback and quota routing
 
 Most of the time you never touch these options: you tell your agent the rule in plain words (see [Just ask your agent](#just-ask-your-agent)) and it sets them for you through the MCP tools. They are here for scripts, CI and the command line, and so you know what is happening underneath.
-
-![Real run: Claude is skipped because it has less than the 95% quota requested, and Antigravity answers](docs/img/quota-routing.gif)
-
-<sub>A real run of the command-line form. Claude had about 67% left and the rule asked for 95%, so AgentBridge routed to Antigravity.</sub>
 
 ```bash
 # on RATE_LIMITED, try the next agent
