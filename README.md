@@ -43,9 +43,15 @@ This is the best part, and it takes no commands. After `ab setup`, every agent y
 
 > You are the lead. Have OpenCode implement the feature, have Antigravity write the tests, and ask Claude Code to act as an advisor on the design before you merge anything. Run the three at the same time.
 
-**On quota and safety** (works from any agent):
+**Let the agent pick who to call, based on quota** (works from any agent):
 
-> Check how much quota I have left on Claude, Codex and Antigravity, then send the long refactor to whichever has the most room.
+> Check how much quota I have left on Claude, Codex and Antigravity. Send this refactor to whichever has the most room, and tell me which one you picked.
+
+> Use Antigravity for this if it has more than 50% left. If not, fall back to Codex, then to OpenCode.
+
+> Start the refactor on Claude Code in the background, but only while it has more than 95% quota left. If it does not, pause and wait for the quota to reset, then continue. Check on it every few minutes and tell me when it finishes.
+
+**Stay safe while agents edit your code:**
 
 > Create a checkpoint, let Codex do the refactor with edit permission, and roll back if the tests fail.
 
@@ -54,36 +60,81 @@ This is the best part, and it takes no commands. After `ab setup`, every agent y
 1. `ab setup` registers an MCP server and a small skill with each agent you have. Nothing else to configure.
 2. The host agent gets tools such as `ask_codex`, `dispatch_opencode`, `wait_run`, `check_quota` and the checkpoint tools. `dispatch_*` starts a run and returns at once, so the host can run several agents in parallel.
 3. Each delegate is the real CLI, with its own login and its own strengths. Ask for `mode: "advisor"` and it gives a read-only critique; ask for `mode: "plan"` and it returns a plan.
-4. Permissions can only narrow down the chain, and delegation depth is capped (default 2), so a subagent never gets more power than the agent that called it.
+4. Quota is a tool too. `check_quota` returns measured remaining quota, so the host can choose the agent itself. Or it passes a `quotaPolicy` (minimum percent remaining, optional `waitForReset`) and a `fallback` list, and AgentBridge routes and waits for it. Unknown quota never counts as available.
+5. Permissions can only narrow down the chain, and delegation depth is capped (default 2), so a subagent never gets more power than the agent that called it.
 
 Want the exact tool list? See [Agents calling agents](#agents-calling-agents-mcp-bridge) and [docs/EXAMPLES.md](docs/EXAMPLES.md).
 
 ## Use your agents instead of paid API calls
 
-If you already pay for Claude Code or Codex, you hold a lot of capacity that normal API clients cannot use. `ab serve` opens it up: it exposes your agents as an OpenAI-compatible and Anthropic-compatible server, so existing software can use them with a one-line change.
+If you already pay for Claude Code or Codex, you hold a lot of capacity that normal API clients cannot use. `ab serve` opens it up: it turns your logged-in agents into an OpenAI-compatible and Anthropic-compatible server. Software that talks to those APIs keeps its code and changes one line.
+
+![Real run: the same OpenAI SDK script answered by Claude, Codex and Antigravity](docs/img/proxy-demo.gif)
+
+<sub>A real run. The script on the left is unchanged except for `base_url`; only the model name changes between agents.</sub>
 
 ![Software on the left talks to AgentBridge, which runs the agents you are logged in to](docs/img/proxy.svg)
+
+### Use it in three steps
+
+**1. Start the proxy.**
 
 ```bash
 ab serve --port 8787 --token "$TOKEN"
 ```
 
+**2. Point your client at it.** Any OpenAI or Anthropic client works. The token goes where the API key went.
+
 ```python
 from openai import OpenAI
-client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="local")
-client.chat.completions.create(model="claude/haiku", messages=[{"role": "user", "content": "Hello"}])
+
+client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="your-token")
+r = client.chat.completions.create(
+    model="claude/haiku",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(r.choices[0].message.content)
 ```
 
-Pick the agent with the model name: `claude/haiku`, `codex/gpt-6-luna`, `agy/gemini-4-hydrogen-low`, `pi/<provider>/<model>`, `opencode/<provider>/<model>`, `ollama/<model>`. Both `/v1/chat/completions` and `/v1/responses` (OpenAI), and `/v1/messages` (Anthropic) are served.
+```python
+import anthropic
 
-What this gets you:
+client = anthropic.Anthropic(base_url="http://127.0.0.1:8787", api_key="your-token")
+r = client.messages.create(model="haiku", max_tokens=200,
+                           messages=[{"role": "user", "content": "Hello"}])
+```
+
+```bash
+# or just environment variables, for tools and SDKs that read them
+export OPENAI_BASE_URL=http://127.0.0.1:8787/v1 OPENAI_API_KEY=your-token
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8787  ANTHROPIC_API_KEY=your-token
+
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H "authorization: Bearer your-token" -H "content-type: application/json" \
+  -d '{"model":"codex","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+**3. Choose the agent with the model name.**
+
+| Model name | Runs |
+|---|---|
+| `claude/haiku`, `claude/sonnet` | Claude Code |
+| `codex`, `codex/gpt-6-luna` | Codex |
+| `agy/gemini-4-hydrogen-low` | Antigravity |
+| `opencode/<provider>/<model>` | OpenCode |
+| `pi/<provider>/<model>` | pi |
+| `ollama/<model>` | Ollama |
+
+Run `ab models <agent>` for the exact ids. Endpoints served: `/v1/chat/completions` and `/v1/responses` (OpenAI), `/v1/messages` (Anthropic).
+
+### What it unlocks
 
 - **No new API bill for the same job.** Scripts, notebooks, evaluation and optimizer frameworks, and editors that only speak the OpenAI or Anthropic protocol run on the subscriptions and free tiers you already have.
 - **Real agents, not just models.** Agent mode (`/agent/v1`) lets the harness edit files in an isolated git worktree and returns a diff you apply yourself. It requires `--token`.
 - **It keeps going.** The same fallback and quota policy as the CLI applies: when one agent hits its limit, the next one answers.
 - **Sessions that resume.** Send `x-ab-session: <id>` and the proxy continues the CLI session and sends only the new turns.
 
-Be aware of the trade-offs: latency includes CLI start-up (seconds), sampling parameters such as `temperature` are accepted and ignored, and replies with client tool calls are buffered instead of streamed. If you need a high-throughput gateway to raw model endpoints, use a provider proxy. This is a **harness proxy**: the unit it routes to is an installed agent, not a model endpoint. Full reference: [docs/PROXY.md](docs/PROXY.md).
+Know the trade-offs: latency includes CLI start-up (seconds), sampling parameters such as `temperature` are accepted and ignored, and replies with client tool calls are buffered instead of streamed. If you need a high-throughput gateway to raw model endpoints, use a provider proxy. This is a **harness proxy**: it routes to an installed agent, not to a model endpoint. Full reference: [docs/PROXY.md](docs/PROXY.md).
 
 > **Check your provider's terms.** Some providers restrict automated use of consumer or subscription plans. Use this for personal, local work and do not expose the proxy to other people. See [Terms of service](#terms-of-service).
 
@@ -110,6 +161,10 @@ Be aware of the trade-offs: latency includes CLI start-up (seconds), sampling pa
 
 ### Fallback and quota routing
 
+![Real run: Claude is skipped because it has less than the 95% quota requested, and Antigravity answers](docs/img/quota-routing.gif)
+
+<sub>A real run. Claude had about 67% left and the command asked for 95%, so AgentBridge routed to Antigravity.</sub>
+
 ```bash
 # on RATE_LIMITED, try the next agent
 ab ask codex "Refactor the auth flow" --fallback claude,pi,ollama:qwen2.5-coder:14b
@@ -118,8 +173,8 @@ ab ask codex "Refactor the auth flow" --fallback claude,pi,ollama:qwen2.5-coder:
 ab run claude "Implement the change" --permissions edit --min-remaining-percent 30 \
   --fallback 'agy@15:gemini-4-hydrogen-low,codex@20,ollama:qwen2.5-coder:14b'
 
-# wait up to 45 minutes for a measured quota reset
-ab run claude "Review the release" --wait-for-quota --max-quota-wait 2700
+# pause until Claude has 95% quota again (up to 5 hours), then run
+ab run claude "Review the release" --min-remaining-percent 95 --wait-for-quota --max-quota-wait 18000
 ```
 
 - HTTP 429/529 and provider quota errors map to `RATE_LIMITED`. Change the triggers with `--fallback-on`.
