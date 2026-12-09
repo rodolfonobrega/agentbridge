@@ -41,9 +41,9 @@ npm install -g @rodolfonobrega/agentbridge     # provides `ab` and `agentbridge`
 npx @rodolfonobrega/agentbridge setup
 ```
 
-You need at least one supported agent CLI installed and logged in, or a reachable Ollama server. Missing agents are skipped, not errors. To build from source: `git clone`, then `npm ci && npm run build && npm link`.
+You need at least one supported agent CLI installed and logged in, or a reachable Ollama server. Missing agents are skipped. To build from source: `git clone`, then `npm ci && npm run build && npm link`.
 
-To update, run `ab update`. It updates the package and the skill and subagent files AgentBridge installed, so they never drift apart. Details: [docs/EXAMPLES.md](docs/EXAMPLES.md#updating).
+To update, run `ab update`. It updates the package and the skill and subagent files AgentBridge installed, so they stay on the same version. Details: [docs/EXAMPLES.md](docs/EXAMPLES.md#updating).
 
 ## Quickstart
 
@@ -92,7 +92,7 @@ Every command and option: [docs/REFERENCE.md](docs/REFERENCE.md).
 
 ### Dashboard
 
-`ab ui` opens a local dashboard: live runs, activity by agent, tokens, context pressure, tools, a runs table and your remaining subscription quota. Each agent keeps its own colour everywhere.
+`ab ui` opens a local dashboard: live runs, activity by agent, tokens, context pressure, tools, a runs table and your remaining subscription quota. Each agent has its own colour.
 
 ![Dashboard](docs/img/dashboard.png)
 
@@ -129,21 +129,21 @@ client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="local")
 client.chat.completions.create(model="claude/haiku", messages=[{"role": "user", "content": "Hello"}])
 ```
 
-**This is a harness proxy, not a provider proxy.** Gateways like LiteLLM translate one API into many providers' HTTP APIs and need a key per provider. AgentBridge runs the installed CLI for each request, with the login that CLI already has. That gives you:
+This is a harness proxy, not a provider proxy. Gateways like LiteLLM translate one API into many providers' HTTP APIs and need a key per provider. AgentBridge runs the installed CLI for each request, with the login that CLI already has. That gives you:
 
-- **Subscription logins.** Plans that work through a CLI but not through the raw API (read [Terms of service](#terms-of-service) first).
-- **Harness behaviour.** Each CLI brings its own agent loop, tools and sandbox. Agent mode (`/agent/v1`) lets the harness edit files in an isolated git worktree and returns a diff you apply yourself. It requires `--token`.
-- **Sessions.** Send `x-ab-session: <id>` and the proxy resumes the CLI session and sends only the new turns.
+- Subscription logins. Plans that work through a CLI but not through the raw API (read [Terms of service](#terms-of-service) first).
+- Harness behaviour. Each CLI brings its own agent loop, tools and sandbox. Agent mode (`/agent/v1`) lets the harness edit files in an isolated git worktree and returns a diff you apply yourself. It requires `--token`.
+- Sessions. Send `x-ab-session: <id>` and the proxy resumes the CLI session and sends only the new turns.
 
 Limits: latency includes CLI start-up (seconds); `temperature`, `top_p`, `seed` and penalties are accepted and ignored (listed in the `x-agentbridge-ignored` header); client tool calls work, but replies are buffered, not streamed. If you have API keys and want a high-throughput gateway, use a provider proxy. Full reference: [docs/PROXY.md](docs/PROXY.md).
 
 ## Key concepts
 
-- **One option set for every agent.** `model`, `effort`, `permissions`, `cwd`, `timeoutMs`, `systemPrompt`, `jsonSchema`, `session`, `mcpServers`, `env`, `extraArgs`, `fallback`, `mode`, `compaction`, `disallowedTools`. Each adapter maps them to the CLI's own flags. An option an agent cannot honor is rejected, never silently dropped.
-- **Permissions.** `read-only` (default), `plan`, `edit`, `full`. `edit` changes files but runs no shell commands; `full` is for tasks that must run commands. An operator-set ceiling bounds everything, subagents included. Enforcement differs by agent and `read-only` is not an operating-system sandbox ([harness validation](docs/HARNESS_VALIDATION.md)).
-- **Sessions.** `ephemeral` (default for the CLI, MCP, library and proxy), `new`, `continue` and `fork` where the agent supports it. Ephemeral runs write nothing to the agent's own history. Use `--session new` for follow-ups, or set `AGENTBRIDGE_DEFAULT_SESSION=new`.
-- **Output and errors.** Streaming events (`text`, `tool`, `usage`, `fallback`) and a final result (`text`, `sessionId`, `usage`, `model`, `structured`). Failures are typed: `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `RATE_LIMITED`, `AGENT_FAILED`.
-- **Telemetry stays local.** Runs, tokens, cost and context pressure are stored under `~/.agentbridge/`.
+- One option set for every agent. `model`, `effort`, `permissions`, `cwd`, `timeoutMs`, `systemPrompt`, `jsonSchema`, `session`, `mcpServers`, `env`, `extraArgs`, `fallback`, `mode`, `compaction`, `disallowedTools`. Each adapter maps them to the CLI's own flags. An option an agent cannot honor is reported as an error.
+- Permissions. `read-only` (default), `plan`, `edit`, `full`. `edit` changes files but runs no shell commands; `full` is for tasks that must run commands. An operator-set ceiling bounds everything, subagents included. Enforcement differs by agent and `read-only` is not an operating-system sandbox ([harness validation](docs/HARNESS_VALIDATION.md)).
+- Sessions. `ephemeral` (default for the CLI, MCP, library and proxy), `new`, `continue` and `fork` where the agent supports it. Ephemeral runs write nothing to the agent's own history. Use `--session new` for follow-ups, or set `AGENTBRIDGE_DEFAULT_SESSION=new`.
+- Output and errors. Streaming events (`text`, `tool`, `usage`, `fallback`) and a final result (`text`, `sessionId`, `usage`, `model`, `structured`). Failures are typed: `NOT_INSTALLED`, `NOT_LOGGED_IN`, `TIMEOUT`, `ABORTED`, `BAD_OPTION`, `RATE_LIMITED`, `AGENT_FAILED`.
+- Telemetry stays local. Runs, tokens, cost and context pressure are stored under `~/.agentbridge/`.
 
 ### Fallback and quota routing
 
@@ -176,16 +176,16 @@ ab run claude "Review the release" --wait-for-quota --max-quota-wait 2700
 | pi | AgentBridge (tool denylist) | new, continue, fork, ephemeral | Enabled by default |
 | Ollama and HTTP endpoints | Plain chat, or a harness (`--harness claude\|pi`) for tools | emulated | None unless a harness is used |
 
-**Also included, less exercised:** Cursor, Grok, Gemini, Devin and generic ACP agents work through their CLIs when installed. They accept `new` and `ephemeral` sessions only, and reject `offline`, `compaction` and `disallowedTools`. Their live test suites run only when the CLI is present, so treat them as less proven than the table above.
+Also included, less exercised: Cursor, Grok, Gemini, Devin and generic ACP agents work through their CLIs when installed. They accept `new` and `ephemeral` sessions only, and reject `offline`, `compaction` and `disallowedTools`. Their live test suites run only when the CLI is present, so treat them as less proven than the table above.
 
 OpenCode v2 is detected by major version (v1 uses `opencode serve`; v2 uses `opencode run --standalone --format json`). Pass `--offline` to disable network tools where the harness allows it. Details: [docs/REFERENCE.md](docs/REFERENCE.md#web-search-tools-and-network-permissions-across-agents--modes).
 
 ## Security and privacy
 
-- **Local only.** No remote analytics. History, stats and checkpoints live under `~/.agentbridge/` and in your repository. The only network traffic is what the agent CLIs and your endpoints send to their providers.
-- **Loopback by default.** The dashboard and proxy bind to loopback, check the `Host` header against DNS rebinding and accept an optional bearer token (`--token` or `AGENTBRIDGE_TOKEN`).
-- **Conservative defaults.** Permissions start at `read-only`; widening is explicit. The attestation key reaches subagents through the environment only, never on disk or in argv.
-- **Process supervision.** On timeout or abort the whole process tree is killed.
+- Local only. No remote analytics. History, stats and checkpoints live under `~/.agentbridge/` and in your repository. The only network traffic is what the agent CLIs and your endpoints send to their providers.
+- Loopback by default. The dashboard and proxy bind to loopback, check the `Host` header against DNS rebinding and accept an optional bearer token (`--token` or `AGENTBRIDGE_TOKEN`).
+- Conservative defaults. Permissions start at `read-only`; widening is explicit. The attestation key reaches subagents through the environment only, never on disk or in argv.
+- Process supervision. On timeout or abort the whole process tree is killed.
 
 Threat model and reporting: [SECURITY.md](SECURITY.md).
 

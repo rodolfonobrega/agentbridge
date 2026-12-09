@@ -631,41 +631,72 @@ async function cmdCheckpoint(_: string[], flags: Record<string, any>) {
   }
 }
 
-const HELP = `agentbridge (ab) — drive local claude/codex/opencode/agy/pi/cursor/grok/gemini/devin/acp CLIs and HTTP endpoints.
+const HELP = `agentbridge (ab): one command line for the coding-agent CLIs you already use.
+Agents: claude, codex, opencode, agy, pi, cursor, grok, gemini, devin, acp, and HTTP endpoints such as ollama.
 
-  ab run <agent> [prompt|-] [--model][--effort][--permissions][--harness auto|claude|pi|none][--cwd][--timeout s][--disallowed-tools a,b][--compact-window tokens][--no-auto-compact]
-                             [--session new|ephemeral|continue|fork][--session-id id]
-                             [--system '<prompt>'][--json-schema '<json>'][--stream][--json]
-                             [--fallback agent[@N][:model],...][--fallback-on RATE_LIMITED,TIMEOUT,...]
-                             [--min-remaining-percent 20][--wait-for-quota][--max-quota-wait seconds]
-                             [--dangerously-skip-permissions]  # Claude only; requires --permissions full
-                             [--yolo]  # Codex only; requires --permissions full
-                             [--worktree][--max-cost][--max-tokens][--max-time s]
-  ab ask <agent> [prompt|-] [same flags]           # prints only the result text
-  ab fanout "<prompt>" agent[:model] ...           # run all, collect all
-  ab race   "<prompt>" agent[:model] ...           # first accepted wins, rest cancelled
-  ab fix <agent> "<test-cmd>" [--prompt p] [--max-attempts 3]  # TDD auto-repair loop with rollback
-  ab review <coder> <reviewer> "<task>" [--max-turns 3]        # Multi-agent review loop with diffs
-  ab ensemble "<task>" <a1> <a2> ... [--judge j]               # Multi-agent consensus voting & synthesis
-  ab pipeline <pipeline.json> [--checkpoint-each]              # DAG task orchestrator with waves & rollback
-  ab quota [agent] [--threshold %]                             # Proactive quota checking
-  ab account list [agent] | add <agent> <name> [--copy-current][--login] | use <agent> <name> | remove <agent> <name> | quota
-  ab config [list] | get <key> | set <key> <val> [--global] | reset [key]   # manage default permissions & ceilings
-  ab checkpoint create [message] | list | rollback <id> | diff <id>   # git hidden-ref snapshots
+Run an agent
+  ab run <agent> [prompt|-] [flags]     Run once. Use - to read the prompt from stdin.
+  ab ask <agent> [prompt|-] [flags]     Same flags; prints only the answer text.
+  ab plan <agent> "<task>"              Ask for an implementation plan (read-only, ephemeral).
+  ab advise <agent> "<question>"        Ask for a short second opinion (read-only, ephemeral).
+
+  Common flags
+    --model m            --effort low|medium|high|xhigh|max|ultra     --cwd dir
+    --permissions read-only|plan|edit|full   (default: read-only)
+    --mode plan|advisor  --offline            --timeout seconds
+    --session new|ephemeral|continue|fork     --session-id id
+    --system '<prompt>'  --json-schema '<json>'    --stream   --json
+    --harness auto|claude|pi|none   (for HTTP endpoints)
+    --disallowed-tools a,b   --compact-window tokens   --no-auto-compact
+    --worktree   --max-cost usd   --max-tokens n   --max-time seconds
+    --yolo                          Codex only; needs --permissions full
+    --dangerously-skip-permissions  Claude only; needs --permissions full
+
+  Fallback and quota flags
+    --fallback agent[@N][:model],...     Next agents to try. @N means "needs N% quota left".
+    --fallback-on RATE_LIMITED,TIMEOUT,...   Which errors trigger a fallback.
+    --min-remaining-percent 20   --wait-for-quota   --max-quota-wait seconds
+
+Several agents
+  ab fanout "<prompt>" agent[:model] ...    Run all and collect every answer.
+  ab race   "<prompt>" agent[:model] ...    First accepted answer wins; the rest are cancelled.
+  ab review <coder> <reviewer> "<task>" [--max-turns 3]     Review loop with diffs.
+  ab ensemble "<task>" <a1> <a2> ... [--judge j]            Vote, then pick or synthesize.
+  ab pipeline <pipeline.json> [--checkpoint-each]           Steps run in parallel waves, with rollback.
+  ab fix <agent> "<test-cmd>" [--prompt p] [--max-attempts 3]   Edit until the tests pass, or roll back.
+
+Safety net
+  ab checkpoint create [message] | list | diff <id> | rollback <id>   Snapshots in hidden git refs.
+
+Quota, accounts and settings
+  ab quota [agent] [--threshold %]          Remaining subscription quota, where measurable.
+  ab account list [agent] | add <agent> <name> [--copy-current] [--login] | use <agent> <name> | remove <agent> <name> | quota
+  ab config [list] | get <key> | set <key> <val> [--global] | reset [key]    Default permissions and ceilings.
   ab memory add "<rule>" | decision "<topic>" "<decision>" [--agent a] | list [--json] | clear
-  ab sessions [prune [--proxy] [--older-than 7d] [--dry-run]] | ab ps | ab top [--once] | ab stats
-  ab context <session> [--agent a]
-  ab handoff <session> --to <agent>
-  ab watch <run> | ab wait <run> | ab cancel <run>
-  ab serve [--port][--host][--token][--allow-non-loopback][--fallback a,b:model][--min-remaining-percent N][--wait-for-quota][--max-quota-wait seconds][--config file.json][--session-ttl 7d|12h|0][--agent-root DIR][--agent-max-permission edit|full][--agent-max-runs N][--agent-run-ttl minutes][--accounts file.json --accept-tos-risk][--log file.jsonl]
-  ab ui [--port 8788][--open][--token t]            # live dashboard: runs, tokens, context, checkpoints, fallbacks
-  ab bridge                                        # stdio MCP server
-  ab doctor [--live][--json][--no-models][--port N]   # missing CLIs are [skip]; exit 1 only on real problems or if no agent is usable
-  ab models <agent> [--json]                         # real model ids for an agent (e.g. ab models agy)
-  ab update [--check] [--no-package] [--dry-run]     # update the package + refresh installed skills/subagent files together
-  ab setup | ab wizard [--yes]                     # modern interactive terminal setup wizard
-  ab install <claude|codex|opencode|agy|pi|cursor|vscode|zed|windsurf|claude-desktop|all> [--scope project|user] [--force]
   ab endpoint [list] | add <name> <baseUrl> [--type openai|anthropic] [--model m] [--api-key-env VAR] | remove <name>
+  ab models <agent> [--json]                Model ids the agent accepts (for example: ab models agy).
+
+Sessions and monitoring
+  ab sessions [prune [--proxy] [--older-than 7d] [--dry-run]]
+  ab context <session> [--agent a]          Context usage of a session.
+  ab handoff <session> --to <agent>         Continue a conversation in another agent.
+  ab ps | ab top [--once] | ab stats        Running and past runs.
+  ab watch <run> | ab wait <run> | ab cancel <run>
+  ab ui [--port 8788] [--open] [--token t]  Local dashboard: runs, tokens, quota, context, checkpoints.
+
+Servers
+  ab serve [--port] [--host] [--token] [--allow-non-loopback] [--config file.json] [--session-ttl 7d|12h|0]
+           [--fallback a,b:model] [--min-remaining-percent N] [--wait-for-quota] [--max-quota-wait seconds]
+           [--agent-root DIR] [--agent-max-permission edit|full] [--agent-max-runs N] [--agent-run-ttl minutes]
+           [--accounts file.json --accept-tos-risk] [--log file.jsonl]
+                                            OpenAI- and Anthropic-compatible proxy.
+  ab bridge                                 MCP server on stdio.
+
+Setup
+  ab setup | ab wizard [--yes]              Interactive setup.
+  ab install <claude|codex|opencode|agy|pi|cursor|vscode|zed|windsurf|claude-desktop|all> [--scope project|user] [--force]
+  ab doctor [--live] [--json] [--no-models] [--port N]    Missing CLIs are skipped; exit 1 only on a failed check.
+  ab update [--check] [--no-package] [--dry-run]          Update the package and the installed skills and subagent files.
 `;
 
 export async function main(): Promise<void> {

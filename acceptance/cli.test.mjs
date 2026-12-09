@@ -83,7 +83,7 @@ test('ask <agent> prints only result text (codex)', { timeout: 180000 }, async (
 });
 
 test('run --json gives full Result shape (claude)', { timeout: 180000 }, async () => {
-  const r = await abJson(['run', 'claude', PONG, '--model', M.claude]);
+  const r = await abJson(['run', 'claude', PONG, '--model', M.claude, '--session', 'new']);
   assert.match(r.text, /PONG/); assert.equal(r.exitCode, 0); assert.ok(r.sessionId); assert.ok(r.usage.output > 0);
 });
 
