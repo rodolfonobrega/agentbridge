@@ -43,13 +43,17 @@ This is the best part, and it takes no commands. After `ab setup`, every agent y
 
 > You are the lead. Have OpenCode implement the feature, have Antigravity write the tests, and ask Claude Code to act as an advisor on the design before you merge anything. Run the three at the same time.
 
-**Let the agent pick who to call, based on quota** (works from any agent):
+**Tell the agent your quota rules. It handles the rest.** Say it in plain words, from Claude Code, Codex or any other agent:
 
-> Check how much quota I have left on Claude, Codex and Antigravity. Send this refactor to whichever has the most room, and tell me which one you picked.
+> Use Codex for this review if it has quota. If not, use Antigravity. If neither has any, wait until one of them is back, then continue.
 
-> Use Antigravity for this if it has more than 50% left. If not, fall back to Codex, then to OpenCode.
+> Run this refactor on Claude Code while it has more than 95% quota left. Below that, pause, wait for the quota to reset, then carry on and tell me when it is done.
 
-> Start the refactor on Claude Code in the background, but only while it has more than 95% quota left. If it does not, pause and wait for the quota to reset, then continue. Check on it every few minutes and tell me when it finishes.
+> Check how much quota I have left on Claude, Codex and Antigravity, give this job to whichever has the most room, and tell me which one you picked.
+
+> Try Antigravity first. If it is under 50%, switch to Codex, then OpenCode. Keep going until the work is finished, even if that means waiting for a reset.
+
+The agent reads your real remaining quota, picks who to call, waits when nobody is available and resumes on its own. You do not type a flag.
 
 **Stay safe while agents edit your code:**
 
@@ -161,9 +165,11 @@ Know the trade-offs: latency includes CLI start-up (seconds), sampling parameter
 
 ### Fallback and quota routing
 
+Most of the time you never touch these options: you tell your agent the rule in plain words (see [Just ask your agent](#just-ask-your-agent)) and it sets them for you through the MCP tools. They are here for scripts, CI and the command line, and so you know what is happening underneath.
+
 ![Real run: Claude is skipped because it has less than the 95% quota requested, and Antigravity answers](docs/img/quota-routing.gif)
 
-<sub>A real run. Claude had about 67% left and the command asked for 95%, so AgentBridge routed to Antigravity.</sub>
+<sub>A real run of the command-line form. Claude had about 67% left and the rule asked for 95%, so AgentBridge routed to Antigravity.</sub>
 
 ```bash
 # on RATE_LIMITED, try the next agent
@@ -181,7 +187,7 @@ ab run claude "Review the release" --min-remaining-percent 95 --wait-for-quota -
 - Measured quota exists for Claude, Codex, Antigravity and, conditionally, Gemini OAuth ([support matrix](docs/PROVIDER_QUOTA_SUPPORT.md)). Unknown quota never counts as available.
 - Without a quota flag or `@N` threshold, only errors trigger fallback. `--wait-for-quota` alone defaults the primary threshold to 20%.
 - A run is not retried on another agent after tools already ran under `edit` or `full`, because work may be half applied. The result reports `fallback: { used, attempts, contextLost }`.
-- The same policy exists in the library (`quotaPolicy`), the MCP dispatch tools and the proxy.
+- The same policy exists in the library, the proxy and the MCP tools. From an agent it is the `quotaPolicy` argument (`minRemainingPercent`, `waitForReset`, `maxWaitMs`) plus `fallback`, and `check_quota` for deciding by hand.
 
 ## Install
 
