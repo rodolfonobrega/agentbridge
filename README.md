@@ -68,7 +68,7 @@ The agent reads your real remaining quota, picks who to call, waits when nobody 
 1. `ab setup` registers an MCP server and a small skill with each agent you have. Nothing else to configure.
 2. The host agent gets tools such as `ask_codex`, `dispatch_opencode`, `wait_run`, `check_quota` and the checkpoint tools. `dispatch_*` starts a run and returns at once, so the host can run several agents in parallel.
 3. Each delegate is the real CLI, with its own login and its own strengths. Ask for `mode: "advisor"` and it gives a read-only critique; ask for `mode: "plan"` and it returns a plan.
-4. Quota is a tool too. `check_quota` returns measured remaining quota, so the host can choose the agent itself. Or it passes a `quotaPolicy` (minimum percent remaining, optional `waitForReset`) and a `fallback` list, and AgentBridge routes and waits for it. Unknown quota never counts as available.
+4. Quota is a tool too: the host reads measured remaining quota with `check_quota`, or passes a `quotaPolicy` and `fallback` list and AgentBridge routes and waits. Details in [Fallback and quota routing](#fallback-and-quota-routing).
 5. Permissions can only narrow down the chain, and delegation depth is capped (default 2), so a subagent never gets more power than the agent that called it.
 
 Want the exact tool list? See [Agents calling agents](#agents-calling-agents-mcp-bridge) and [docs/EXAMPLES.md](docs/EXAMPLES.md).
