@@ -42,7 +42,6 @@ const cwd = realpathSync(mkdtempSync(path.join(tmpdir(), 'ab-ocv2-cwd-')));
 const calls = () => (existsSync(rec) ? readFileSync(rec, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const lastRun = () => calls().filter((c) => c.kind === 'run').at(-1);
 async function collect(opts) { const ev = []; const g = run('opencode', { cwd, model: 'opencode/m1', prompt: 'hi', ...opts }); let x; while (!(x = await g.next()).done) ev.push(x.value); return { ev, r: x.value }; }
-const withMode = async (m, fn) => { process.env.FAKE_MODE = m; try { return await fn(); } finally { delete process.env.FAKE_MODE; } };
 
 test('v2 argv: standalone, json, auto, thinking, model#variant, prompt on stdin', async () => {
   const { r } = await collect({ effort: 'high', prompt: 'hello world' });
@@ -113,15 +112,16 @@ test('mcpServers become v2 mcp.servers; compaction.windowTokens is refused', asy
 });
 
 test('errors map: free-tier limit -> RATE_LIMITED, unknown variant -> BAD_OPTION', async () => {
-  await withMode('ratelimit', () => assert.rejects(collect({}), { code: 'RATE_LIMITED' }));
-  await withMode('variant', () => assert.rejects(collect({ effort: 'high' }), { code: 'BAD_OPTION' }));
+  await assert.rejects(collect({ env: { FAKE_MODE: 'ratelimit' } }), { code: 'RATE_LIMITED' });
+  await assert.rejects(collect({ effort: 'high', env: { FAKE_MODE: 'variant' } }), { code: 'BAD_OPTION' });
 });
 
 test('jsonSchema: invalid first reply triggers one repair turn on the same session', async () => {
   const before = calls().filter((c) => c.kind === 'run').length;
-  process.env.FAKE_BASE = String(before);
-  const { r } = await withMode('schema', () => collect({ jsonSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] } }));
-  delete process.env.FAKE_BASE;
+  const { r } = await collect({
+    env: { FAKE_MODE: 'schema', FAKE_BASE: String(before) },
+    jsonSchema: { type: 'object', properties: { n: { type: 'number' } }, required: ['n'] },
+  });
   assert.deepEqual(r.json, { n: 1 });
   const runs = calls().filter((c) => c.kind === 'run').slice(before);
   assert.equal(runs.length, 2);
