@@ -27,6 +27,7 @@ import { listSessions } from '../telemetry/stats.js';
 import { AgentEvent, RunOptions, FallbackErrorCode } from '../types/index.js';
 import { defaultSessionMode } from '../core/config.js';
 import { findSkillCopies, BUNDLED_SKILL, cmdUpdate } from './update.js';
+import { checkForUpdates } from '../extras/update-check.js';
 
 const out = (o: any) =>
   process.stdout.write(typeof o === 'string' ? o + (o.endsWith('\n') ? '' : '\n') : JSON.stringify(o, null, 2) + '\n');
@@ -500,12 +501,17 @@ async function cmdWatch(_: string[], flags: Record<string, any>, waitMode: boole
 async function cmdDoctor(_: string[], flags: Record<string, any>) {
   const ports = flags.port ? [num(flags, 'port', { min: 0, int: true })] : undefined;
   const d = await doctor({ live: !!flags.live, models: flags['no-models'] !== true, ...(ports ? { ports } : {}) });
+  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version?: string };
+  const update = await checkForUpdates(pkg.version || '0.0.0');
   if (flags.json) {
-    out(d);
+    out({ ...d, update });
     if (!d.ok) process.exitCode = 1;
     return;
   }
   for (const c of d.checks) out(`[${c.status === 'ok' ? ' ok ' : c.status === 'warn' ? 'WARN' : c.status === 'skip' ? 'skip' : 'FAIL'}] ${c.name}: ${c.detail}`);
+  if (update.update_available) {
+    out(`[INFO] update: ${update.current_version} -> ${update.latest_version} available (run \`ab update\`, or ${update.release_url})`);
+  }
   if (!d.ok) process.exitCode = 1;
 }
 
