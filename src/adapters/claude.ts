@@ -183,7 +183,8 @@ const adapter: AgentAdapter = {
     if (sess && (sess.mode === 'continue' || sess.mode === 'fork')) {
       if (sess.id) resumeId = sess.id;
       else {
-        const mine = [...(ours.get(normCwd(path.resolve(o.cwd || process.cwd()))) || [])].reverse();
+        const cfgKey = o.env?.CLAUDE_CONFIG_DIR ? `|${normCwd(path.resolve(o.env.CLAUDE_CONFIG_DIR))}` : '';
+        const mine = [...(ours.get(normCwd(path.resolve(o.cwd || process.cwd())) + cfgKey) || [])].reverse();
         if (sess.mode === 'continue') {
           resumeId = mine.find((id) => !busy.get(id));
           if (!resumeId && mine.length) throw bad('session busy (in use by another continue); pass an explicit session.id');
@@ -256,7 +257,8 @@ const adapter: AgentAdapter = {
           sawSession = true;
           sessionId = m.session_id;
           if (sess?.mode !== 'ephemeral') {
-            const k = normCwd(path.resolve(o.cwd || process.cwd()));
+            const cfgKey = o.env?.CLAUDE_CONFIG_DIR ? `|${normCwd(path.resolve(o.env.CLAUDE_CONFIG_DIR))}` : '';
+            const k = normCwd(path.resolve(o.cwd || process.cwd())) + cfgKey;
             const l = ours.get(k) || [];
             if (!l.includes(sessionId!)) l.push(sessionId!);
             ours.set(k, l);

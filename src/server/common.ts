@@ -417,15 +417,6 @@ export async function* runAgent(o: any): AsyncGenerator<{ type: string; delta: s
   const keyOf = (name = aname) => (o.sessionKey ? `${name}:${acct ? acct.name + ':' : ''}${o.sessionKey}` : null);
   let key = keyOf(),
     known = key ? sessions.get(key) : undefined;
-  if (!known && o.sessionKey) {
-    for (const [k, v] of sessions.entries()) {
-      if (k.endsWith(`:${o.sessionKey}`) && v?.id && sessions.get(k)) {
-        known = v;
-        key = k;
-        break;
-      }
-    }
-  }
   const dispatchAgent = known?.agent && known.agent !== aname ? (agents.get(known.agent) || known.agent) : agent;
   const ac = new AbortController();
   const onAbort = () => ac.abort();
@@ -481,7 +472,7 @@ export async function* runAgent(o: any): AsyncGenerator<{ type: string; delta: s
         opts.prompt = `${opts.systemPrompt}\n\n${opts.prompt}`;
         delete (opts as any).systemPrompt;
       }
-      const lim = createLimiter({ maxTokens: o.maxTokens, stop: o.stop });
+      let lim = createLimiter({ maxTokens: o.maxTokens, stop: o.stop });
       const toolCalls: any[] = [];
       let raw = '',
         sent = '',
@@ -491,6 +482,7 @@ export async function* runAgent(o: any): AsyncGenerator<{ type: string; delta: s
         sid: string | undefined,
         r: any,
         started = false,
+        toolRan = false,
         limited: any = null,
         nextP: Promise<any> | null = null;
       const out: string[] = [];
@@ -563,32 +555,41 @@ export async function* runAgent(o: any): AsyncGenerator<{ type: string; delta: s
             const stopNow = route(e.delta);
             for (const t of out.splice(0)) yield { type: 'text', delta: t };
             if (stopNow) break;
-          } else if (e.type === 'tool' && o.toolBridge) {
-            if (e.output !== undefined) {
-              if (toolCalls.length) {
-                limited = { reason: 'tool_calls' };
-                release();
-                for (const t of out.splice(0)) yield { type: 'text', delta: t };
-                break;
+          } else if (e.type === 'tool') {
+            if (isAgent) toolRan = true;
+            if (o.toolBridge) {
+              if (e.output !== undefined) {
+                if (toolCalls.length) {
+                  limited = { reason: 'tool_calls' };
+                  release();
+                  for (const t of out.splice(0)) yield { type: 'text', delta: t };
+                  break;
+                }
+              } else if (e.name?.startsWith(o.toolBridge.prefix)) {
+                const safe = e.name.slice(o.toolBridge.prefix.length);
+                toolCalls.push({
+                  id: callId(),
+                  name: o.toolBridge.names.get(safe) || safe,
+                  arguments: e.input && typeof e.input === 'object' ? e.input : {},
+                });
               }
-            } else if (e.name?.startsWith(o.toolBridge.prefix)) {
-              const safe = e.name.slice(o.toolBridge.prefix.length);
-              toolCalls.push({
-                id: callId(),
-                name: o.toolBridge.names.get(safe) || safe,
-                arguments: e.input && typeof e.input === 'object' ? e.input : {},
-              });
             }
           } else if (e.type === 'fallback') {
             if (e.code === 'RATE_LIMITED' && acct && e.from === aname) o.pool.fail(aname, acct.name, e);
             if (started) throw new AgentError('RATE_LIMITED', `${e.from} failed mid-stream (${e.code}): ${e.message}`);
+            lim = createLimiter({ maxTokens: o.maxTokens, stop: o.stop });
+            toolCalls.length = 0;
+            sid = undefined;
+            if (o.sessionKey) o.sessionOut = undefined;
             raw = '';
+            sent = '';
             held = '';
             holdSince = 0;
+            limited = null;
           }
         }
       } catch (err: any) {
-        if (acct && !started && err?.code === 'RATE_LIMITED' && !o.signal?.aborted) {
+        if (acct && !started && !toolRan && err?.code === 'RATE_LIMITED' && !o.signal?.aborted) {
           o.pool.fail(aname, acct.name, err);
           tried.add(acct.name);
           const next = o.pool.pick(aname, o.sessionKey, tried);
@@ -599,12 +600,13 @@ export async function* runAgent(o: any): AsyncGenerator<{ type: string; delta: s
             continue;
           }
         }
-        if (!started && effort && err?.code === 'BAD_OPTION' && /effort|variant/i.test(err.message)) {
+        if (!started && !toolRan && effort && err?.code === 'BAD_OPTION' && /effort|variant/i.test(err.message)) {
           effort = undefined;
           continue;
         }
         if (
           !started &&
+          !toolRan &&
           !emptyRetried &&
           err?.code === 'AGENT_FAILED' &&
           /empty response/i.test(err.message) &&

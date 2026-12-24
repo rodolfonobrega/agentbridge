@@ -321,6 +321,7 @@ export function getAccountEnv(agent: string, name?: string, customBase?: string)
     env.OPENCODE_DATA_DIR = record.profileDir;
     env.XDG_DATA_HOME = path.dirname(record.profileDir);
   } else if (ag === 'agy') {
+    env.ANTIGRAVITY_APP_DATA_DIR = record.profileDir;
     env.ANTIGRAVITY_CONFIG_DIR = record.profileDir;
   }
 

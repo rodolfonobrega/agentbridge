@@ -176,15 +176,17 @@ export async function* sse(res: Response, maxLine = SSE_MAX_LINE): AsyncGenerato
   let buf = '';
   for await (const chunk of res.body as any) {
     buf += dec.decode(chunk, { stream: true });
-    if (buf.length > maxLine && buf.indexOf('\n') < 0)
-      throw new AgentError('AGENT_FAILED', `SSE event exceeds ${maxLine} bytes without a newline; aborting stream`);
     let i: number;
     while ((i = buf.indexOf('\n')) >= 0) {
+      if (i > maxLine) throw new AgentError('AGENT_FAILED', `SSE event exceeds ${maxLine} bytes; aborting stream`);
       const line = buf.slice(0, i).replace(/\r$/, '');
       buf = buf.slice(i + 1);
       if (line.startsWith('data:')) yield line.slice(5).trim();
     }
+    if (buf.length > maxLine)
+      throw new AgentError('AGENT_FAILED', `SSE event exceeds ${maxLine} bytes without a newline; aborting stream`);
   }
+  if (buf.length > maxLine) throw new AgentError('AGENT_FAILED', `SSE event exceeds ${maxLine} bytes; aborting stream`);
   if (buf.startsWith('data:')) yield buf.slice(5).trim();
 }
 

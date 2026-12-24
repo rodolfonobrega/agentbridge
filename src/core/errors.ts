@@ -36,8 +36,8 @@ export class AgentError extends Error {
 // Provider-side "you are out of budget / slow down / we are full" messages. Deliberately specific: our own
 // "context hard limit reached" and plain "limit" words must NOT match (they are not something another agent can fix).
 const RATE_PATTERNS = [
-  /\b429\b/,
-  /\b529\b/,
+  /\b(?:http(?:\/\d(?:\.\d)?)?\s+|status(?:\s+code)?[:=\s]+|error[:=\s]+|code[:=\s]+)(?:429|529)\b/i,
+  /\b(?:429|529)\s+(?:too many requests|overloaded|rate[ _-]?limit)/i,
   /rate[ _-]?limit/i,
   /too many requests/i,
   /resource[_ ]exhausted/i,

@@ -83,7 +83,8 @@ const OWN = new LruMap<string, string>(1000);
 function newestRollout(cwd: string, adoptForeign: boolean, scope = '', env?: NodeJS.ProcessEnv): string | undefined {
   const root = path.join(codexHome(env), 'sessions');
   let best: { m: number; id: string } | null = null;
-  const want = path.resolve(cwd).toLowerCase();
+  const normP = (p: string) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const want = normP(cwd);
   const walk = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
@@ -94,7 +95,7 @@ function newestRollout(cwd: string, adoptForeign: boolean, scope = '', env?: Nod
         try {
           const first = parseJsonLine(readFileSync(p, 'utf8').split('\n', 1)[0]);
           const c = first?.payload?.cwd;
-          if (c && (adoptForeign || OWN.get(first.payload.id) === scope) && path.resolve(c).toLowerCase() === want)
+          if (c && (adoptForeign || OWN.get(first.payload.id) === scope) && normP(c) === want)
             best = { m, id: first.payload.id };
         } catch {
           /* ignore */
@@ -254,6 +255,7 @@ const adapter: AgentAdapter = {
       const p = spawnProc('codex', args, {
         cwd: o.cwd,
         env,
+        replaceEnv: true,
         input: prompt,
         timeoutMs: o.timeoutMs,
         signal: o.signal,

@@ -14,6 +14,7 @@ import {
   readSync,
   closeSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { spawnProc, runCollect, resolveBinary, ProcessHandle } from '../core/spawn.js';
@@ -62,7 +63,13 @@ const STRIP_SETTINGS = [
 
 export const agentDirOf = (env: NodeJS.ProcessEnv = process.env): string =>
   env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
-export const storeDir = (env: NodeJS.ProcessEnv = process.env): string => path.join(home(env), 'pi-store');
+export const storeDir = (env: NodeJS.ProcessEnv = process.env): string => {
+  const custom = env.PI_CODING_AGENT_DIR;
+  if (!custom) return path.join(home(env), 'pi-store');
+  const resolved = path.resolve(custom);
+  const key = createHash('sha256').update(process.platform === 'win32' ? resolved.toLowerCase() : resolved).digest('hex').slice(0, 16);
+  return path.join(home(env), 'pi-store', `p-${key}`);
+};
 export const sessionsDir = (env: NodeJS.ProcessEnv = process.env): string => path.join(storeDir(env), 'sessions');
 
 export function findBinary(env: NodeJS.ProcessEnv = process.env): string | null {

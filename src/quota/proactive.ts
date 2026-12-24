@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -383,9 +384,22 @@ export async function getProactiveQuotaStatus(
   if (!(ttl > 0) || options.fixture !== undefined || options.signal || registeredFixtures.size || isMockOrOffline(norm, options)) {
     return queryProactiveQuotaStatus(agent, token, options);
   }
+  const credFp = createHash('sha256')
+    .update(
+      JSON.stringify([
+        token ?? '',
+        options.env?.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? '',
+        options.env?.ANTHROPIC_AUTH_TOKEN ?? process.env.ANTHROPIC_AUTH_TOKEN ?? '',
+        options.env?.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? '',
+        options.env?.CODEX_API_KEY ?? process.env.CODEX_API_KEY ?? '',
+        options.env?.ANTIGRAVITY_APP_DATA_DIR ?? process.env.ANTIGRAVITY_APP_DATA_DIR ?? '',
+        options.env?.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY ?? '',
+      ])
+    )
+    .digest('hex');
   const key = JSON.stringify([
     norm,
-    token ? 'tok:' + token.length + ':' + token.slice(-6) : '',
+    credFp,
     options.model ?? '',
     options.thresholdPercent ?? '',
     options.profileDir ?? '',

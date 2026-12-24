@@ -7,11 +7,15 @@ import {
   readdirSync,
   rmSync,
   rmdirSync,
+  unlinkSync,
+  copyFileSync,
+  chmodSync,
   symlinkSync,
   existsSync,
   statSync,
   renameSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { spawnProc, runCollect, resolveBinary, ProcessHandle } from '../core/spawn.js';
@@ -80,7 +84,25 @@ export function findBinary(env: NodeJS.ProcessEnv = process.env): string | null 
   );
 }
 
-export const storeDir = (env: NodeJS.ProcessEnv = process.env): string => path.join(home(env), 'agy-store');
+const AUTH_CLI_FILES = [
+  'antigravity-oauth-token',
+  'antigravity-oauth-token-unified',
+  'antigravity-oauth-token-unified-session',
+  'installation_id',
+];
+const AUTH_GEMINI_FILES = ['antigravity-unified-session'];
+
+const profileKey = (env: NodeJS.ProcessEnv): string | null => {
+  const raw = env.ANTIGRAVITY_APP_DATA_DIR || env.ANTIGRAVITY_CONFIG_DIR;
+  if (!raw) return null;
+  const resolved = path.resolve(raw);
+  return createHash('sha256').update(process.platform === 'win32' ? resolved.toLowerCase() : resolved).digest('hex').slice(0, 16);
+};
+
+export const storeDir = (env: NodeJS.ProcessEnv = process.env): string => {
+  const key = profileKey(env);
+  return key ? path.join(home(env), 'agy-store', `p-${key}`) : path.join(home(env), 'agy-store');
+};
 const metaFile = (env: NodeJS.ProcessEnv, id: string): string => path.join(storeDir(env), 'meta', `${id}.json`);
 
 function writeJson(f: string, o: any): void {
@@ -143,6 +165,32 @@ export interface HomeEnv {
   links: string[];
 }
 
+function copyAuthFile(src: string, dst: string): boolean {
+  try {
+    if (!existsSync(src) || !statSync(src).isFile()) return false;
+    mkdirSync(path.dirname(dst), { recursive: true });
+    copyFileSync(src, dst);
+    if (process.platform !== 'win32') chmodSync(dst, 0o600);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function provisionAuthFiles(env: NodeJS.ProcessEnv, destHome: string, destCli: string): number {
+  const realHome = env.HOME || env.USERPROFILE || homedir();
+  const realCli = env.ANTIGRAVITY_APP_DATA_DIR || env.ANTIGRAVITY_CONFIG_DIR || path.join(realHome, '.gemini', 'antigravity-cli');
+  const realGemini = path.join(realHome, '.gemini');
+  let copied = 0;
+  for (const name of AUTH_CLI_FILES) {
+    if (copyAuthFile(path.join(realCli, name), path.join(destCli, name))) copied++;
+  }
+  for (const name of AUTH_GEMINI_FILES) {
+    if (copyAuthFile(path.join(realGemini, name), path.join(destHome, '.gemini', name))) copied++;
+  }
+  return copied;
+}
+
 export function makeHome({
   env,
   settings,
@@ -155,12 +203,14 @@ export function makeHome({
   mcpServers?: Record<string, any>;
   shared?: boolean;
   rules?: string;
-}): HomeEnv {
+}): HomeEnv & { authFilesCopied: number } {
   const h = mkdtempSync(path.join(tmpdir(), 'ab-agy-'));
   const cli = path.join(h, '.gemini', 'antigravity-cli');
   const links: string[] = [];
+  let authFilesCopied = 0;
   try {
     mkdirSync(cli, { recursive: true });
+    authFilesCopied = provisionAuthFiles(env, h, cli);
     if (shared)
       for (const d of SHARED) {
         const target = path.join(storeDir(env), d);
@@ -188,7 +238,7 @@ export function makeHome({
     destroyHome({ dir: h, cli, links });
     throw e;
   }
-  return { dir: h, cli, links };
+  return { dir: h, cli, links, authFilesCopied };
 }
 
 const HAZARDS = ['mcp_config.json', 'hooks.json'];
@@ -203,9 +253,14 @@ export function destroyHome(hm?: HomeEnv | null): void {
   let safe = true;
   for (const l of hm.links) {
     try {
-      rmdirSync(l);
+      unlinkSync(l);
     } catch (e: any) {
-      if (e.code !== 'ENOENT') safe = false;
+      if (e.code === 'ENOENT') continue;
+      try {
+        rmdirSync(l);
+      } catch (e2: any) {
+        if (e2.code !== 'ENOENT') safe = false;
+      }
     }
   }
   if (safe) {
@@ -304,7 +359,7 @@ const adapter: AgentAdapter = {
     }
 
     const t0 = Date.now();
-    let hm: HomeEnv | undefined, p: ProcessHandle | undefined, schemaFile: string | undefined;
+    let hm: (HomeEnv & { authFilesCopied?: number }) | undefined, p: ProcessHandle | undefined, schemaFile: string | undefined;
     try {
       const mcpNames = Object.keys(o.mcpServers || {});
       const realHome = Object.fromEntries(['USERPROFILE', 'HOME'].filter((k) => env[k]).map((k) => [k, env[k]]));
@@ -394,7 +449,12 @@ const adapter: AgentAdapter = {
         const msg = errText || `agy exited ${r.exitCode}${res?.status ? ` (status ${res.status})` : ''}`;
         yield ev.error(msg) as any;
         const code = AUTH_RE.test(msg) ? 'NOT_LOGGED_IN' : OPTION_RE.test(msg) ? 'BAD_OPTION' : 'AGENT_FAILED';
-        const hint = code === 'BAD_OPTION' && /model|effort/i.test(msg) ? ' Hint: run `ab models agy` for valid ids; effort goes with a base model (gemini-4-hydrogen + effort medium) or is baked into the id (gemini-4-hydrogen-medium).' : '';
+        const hint =
+          code === 'NOT_LOGGED_IN'
+            ? ` (agy ran inside a disposable HOME on ${process.platform}; authFilesCopied=${hm?.authFilesCopied ?? 0}, dbus=${!!env.DBUS_SESSION_BUS_ADDRESS}, xdgRuntime=${!!env.XDG_RUNTIME_DIR}, appDataDir=${!!env.ANTIGRAVITY_APP_DATA_DIR}. Check keyring access or log in with \`agy\`.)`
+            : code === 'BAD_OPTION' && /model|effort/i.test(msg)
+              ? ' Hint: run `ab models agy` for valid ids; effort goes with a base model (gemini-4-hydrogen + effort medium) or is baked into the id (gemini-4-hydrogen-medium).'
+              : '';
         throw new AgentError(code, (msg + hint).slice(0, 1500), { agent: NAME, exitCode: r.exitCode, stderr: r.stderr });
       }
       const sessionId = res.conversation_id || init?.conversation_id;

@@ -228,6 +228,7 @@ export interface SpawnOptions {
   maxStderr?: number;
   signal?: AbortSignal;
   agent?: string;
+  replaceEnv?: boolean;
 }
 
 export interface ProcessWaitResult {
@@ -290,7 +291,7 @@ export function spawnProc(cmd: string, args: (string | number)[] = [], opts: Spa
       kind: 'overloaded',
     });
   }
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = opts.replaceEnv ? {} : { ...process.env };
   for (const [k, v] of Object.entries(opts.env || {})) {
     if (v === undefined || v === null) delete env[k];
     else env[k] = String(v);

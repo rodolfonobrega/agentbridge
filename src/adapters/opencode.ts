@@ -176,9 +176,11 @@ const owned = new LruMap<string, { cwd: string; seq: number }>(1000);
 let seq = 0;
 const norm = (d: string) => {
   try {
-    return realpathSync(d).toLowerCase();
+    const rp = realpathSync(d);
+    return process.platform === 'win32' ? rp.toLowerCase() : rp;
   } catch {
-    return path.resolve(d).toLowerCase();
+    const rp = path.resolve(d);
+    return process.platform === 'win32' ? rp.toLowerCase() : rp;
   }
 };
 const touch = (id: string, cwd?: string) => owned.set(id, { cwd: norm(cwd || process.cwd()), seq: ++seq });
@@ -455,7 +457,7 @@ async function* runV2(o: RunOptions): AsyncGenerator<AgentEvent, RunResult, void
     args.push(...sessionArgs);
     if (mode === 'ephemeral') args.push('--archived');
     args.push(...(o.extraArgs || []));
-    const proc = spawnProc(BIN, args, { cwd, env, input: prompt, timeoutMs: o.timeoutMs, signal: o.signal, agent: 'opencode' });
+    const proc = spawnProc(BIN, args, { cwd, env, replaceEnv: true, input: prompt, timeoutMs: o.timeoutMs, signal: o.signal, agent: 'opencode' });
     live.add(proc);
     let out = '';
     let err: string | undefined;
@@ -683,7 +685,7 @@ const adapter: AgentAdapter & { _run: (o: RunOptions) => AsyncGenerator<AgentEve
     const proc = spawnProc(
       BIN,
       ['serve', '--port', String(port), '--hostname', '127.0.0.1', ...(o.extraArgs || [])],
-      { cwd, env, timeoutMs: o.timeoutMs, signal: o.signal, agent: 'opencode' }
+      { cwd, env, replaceEnv: true, timeoutMs: o.timeoutMs, signal: o.signal, agent: 'opencode' }
     );
     live.add(proc);
     const tail: string[] = [];

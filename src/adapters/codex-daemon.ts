@@ -159,6 +159,7 @@ export class CodexAppServerDaemon {
       const p = spawnProc('codex', ['app-server', ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [])], {
         cwd: this.cwd,
         env,
+        replaceEnv: true,
         keepStdinOpen: true,
         agent: 'codex',
       });

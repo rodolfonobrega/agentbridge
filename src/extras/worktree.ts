@@ -253,7 +253,7 @@ export function createSandbox(cwd = process.cwd()): Sandbox {
     } else {
       rel = top === cwd ? '' : path.relative(top, cwd);
     }
-    sub = !rel || rel === '.' || rel.startsWith('..') ? '' : rel;
+    sub = !rel || rel === '.' || rel === '..' || rel.startsWith('..' + path.sep) ? '' : rel;
     const cleanup = () => {
       tryGit(top, ['worktree', 'remove', '--force', wt]);
       tryGit(top, ['worktree', 'prune']);
@@ -369,7 +369,7 @@ export async function createSandboxAsync(cwd = process.cwd()): Promise<Sandbox> 
       } else {
         rel = top === cwd ? '' : path.relative(top, cwd);
       }
-      const sub = !rel || rel === '.' || rel.startsWith('..') ? '' : rel;
+      const sub = !rel || rel === '.' || rel === '..' || rel.startsWith('..' + path.sep) ? '' : rel;
       const cleanupAsync = async () => {
         await tryGitAsync(top, ['worktree', 'remove', '--force', wt]);
         await tryGitAsync(top, ['worktree', 'prune']);
@@ -505,19 +505,25 @@ export async function cleanupStaleSandboxes(o: { ttlMs: number; baseDir?: string
   return removed;
 }
 
-const diffArgsFor = (sub: string) => ({
+const diffArgsFor = (sub: string, base: string) => ({
   filesArgs: sub
-    ? ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--name-only', '-z', 'HEAD', '--', sub]
-    : ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--name-only', '-z', 'HEAD'],
+    ? ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--name-only', '-z', base, '--', sub]
+    : ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--name-only', '-z', base],
   diffArgs: sub
-    ? ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--', sub]
-    : ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD'],
+    ? ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', base, '--', sub]
+    : ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', base],
 });
 const relFiles = (raw: string[], sub: string) =>
   sub ? raw.map((f) => (path.isAbsolute(f) ? f : path.relative(sub, f))).map((f) => f.replace(/\\/g, '/')) : raw;
 
 function finish(mode: 'git-worktree' | 'copy', dir: string, root: string, sub: string, cleanup: () => void, cleanupAsync: () => Promise<void>): Sandbox {
   let chain: Promise<unknown> = Promise.resolve();
+  let baseline = 'HEAD';
+  try {
+    baseline = git(root, ['rev-parse', 'HEAD']).trim() || 'HEAD';
+  } catch {
+    /* fallback to HEAD */
+  }
   return {
     mode,
     dir,
@@ -529,7 +535,7 @@ function finish(mode: 'git-worktree' | 'copy', dir: string, root: string, sub: s
     diff(isolatedIndex = false) {
       const env = isolatedIndex ? { ...process.env, GIT_INDEX_FILE: path.join(dir, '.git-tmp-index') } : process.env;
       git(root, ['add', '-A'], { env });
-      const { filesArgs, diffArgs } = diffArgsFor(sub);
+      const { filesArgs, diffArgs } = diffArgsFor(sub, baseline);
       const rawFiles = git(root, filesArgs, { env }).split('\0').filter(Boolean);
       const files = relFiles(rawFiles, sub);
       const diff = git(root, diffArgs, { env });
@@ -542,7 +548,7 @@ function finish(mode: 'git-worktree' | 'copy', dir: string, root: string, sub: s
       const run = async () => {
         const env = isolatedIndex ? { ...process.env, GIT_INDEX_FILE: path.join(dir, '.git-tmp-index') } : process.env;
         await gitAsync(root, ['add', '-A'], { env });
-        const { filesArgs, diffArgs } = diffArgsFor(sub);
+        const { filesArgs, diffArgs } = diffArgsFor(sub, baseline);
         const rawFiles = (await gitAsync(root, filesArgs, { env })).split('\0').filter(Boolean);
         const files = relFiles(rawFiles, sub);
         const diff = await gitAsync(root, diffArgs, { env });
