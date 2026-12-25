@@ -21,7 +21,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         # macos-latest repeatedly failed to acquire a hosted runner. Keep ARM64 coverage on Sequoia.
         os: [ubuntu-latest, windows-latest, macos-15]
@@ -32,25 +32,12 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: 'npm'
-      - run: npm ci
+      - run: npm ci --prefer-offline --no-fund
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
-
-  package:
-    name: Package Verification
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
       - name: npm pack dry run (verify dist, skills, docs)
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: |
           npm pack --dry-run --json > pack.json
           node -e "
@@ -73,6 +60,7 @@ jobs:
             console.log('Package verification passed (' + files.length + ' files)');
           "
       - name: CLI starts and shows help
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '22'
         run: |
           node dist/cli/main.js --help
           node dist/cli/main.js setup --help
