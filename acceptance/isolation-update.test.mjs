@@ -27,7 +27,9 @@ test('agy short model names expand; real ids and unknown names pass through', ()
 });
 
 test('the bundled skill carries the same version marker as the package', () => {
-  assert.equal(skillVersion(readFileSync(BUNDLED_SKILL, 'utf8')), VERSION);
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(VERSION, pkg.version);
+  assert.equal(skillVersion(readFileSync(BUNDLED_SKILL, 'utf8')), pkg.version);
 });
 
 test('ab update refresh rewrites only stale AgentBridge copies and leaves unrelated files alone', () => {
