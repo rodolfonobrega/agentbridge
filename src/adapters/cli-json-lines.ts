@@ -10,11 +10,30 @@
 // fall through to plain text, and `for await (const line of p.lines)` stays
 // inside the generator body so a consumer return/throw finalizes via spawnProc.
 
-import { spawnProc } from '../core/spawn.js'
+import { randomUUID } from 'node:crypto'
+import { spawnProc, runCollect } from '../core/spawn.js'
 import { AgentError } from '../core/errors.js'
 import { ev, parseJsonLine } from '../core/events.js'
 import { validateOptions, rejectCompaction, rejectDisallowedTools } from '../index.js'
 import { AgentAdapter, AgentEvent, RunOptions, RunResult } from '../types/index.js'
+
+const CLEANUP_MS = 15000
+// Ids reach argv and file paths: letters, digits, _ and - only, never a leading dash.
+const SESSION_ID = /^[A-Za-z0-9_][A-Za-z0-9_-]{7,}$/
+
+export interface SessionContext {
+  cwd: string | undefined
+  env: NodeJS.ProcessEnv
+}
+
+/** Run the CLI's own delete command. `success` is for CLIs that exit 0 even when nothing was deleted. */
+export async function deleteWithCli(cmd: string, args: string[], ctx: SessionContext, success?: RegExp): Promise<void> {
+  const r = await runCollect(cmd, args, { cwd: ctx.cwd, env: ctx.env, timeoutMs: CLEANUP_MS, maxBuffer: 16 * 1024 })
+  const output = `${r.stdout}\n${r.stderr}`.trim()
+  if (r.exitCode !== 0 || (success && !success.test(output))) {
+    throw new Error(output.slice(-500) || `${cmd} exited with code ${r.exitCode}`)
+  }
+}
 
 export interface CliJsonLinesAdapterConfig {
   /** Registry name; also the AgentError `agent` extra and the display prefix in messages. */
@@ -26,7 +45,13 @@ export interface CliJsonLinesAdapterConfig {
   /** Result model when o.model is unset. */
   defaultModel: string
   /** Full argument list; `prompt` is the effective prompt (permission prefixes applied). */
-  buildArgs(o: RunOptions, prompt: string): string[]
+  buildArgs(o: RunOptions, prompt: string, newSessionId?: string): string[]
+  /** How an ephemeral run is removed from the CLI's history. Without it the run stays there. */
+  ephemeral?: {
+    /** The CLI accepts an id for the new session, so it is known even if the run dies before reporting one. */
+    chooseId?: boolean
+    remove(sessionId: string, ctx: SessionContext): Promise<void>
+  }
   /** Matched against the failure blob (errMsg + stderr) when the exit is non-zero with no output. */
   authRe?: RegExp
   /** NOT_LOGGED_IN message; default `<Name> CLI is not authenticated: <blob>`. */
@@ -86,7 +111,9 @@ export function cliJsonLinesAdapter(cfg: CliJsonLinesAdapterConfig): AgentAdapte
       } else if (o.permissions === 'plan') {
         effectivePrompt = `[PLAN-ONLY MODE: Formulate a plan only; do NOT edit files]\n\n${effectivePrompt}`
       }
-      const args = cfg.buildArgs(o, effectivePrompt)
+      const ephemeral = o.session?.mode === 'ephemeral'
+      const chosenId = ephemeral && cfg.ephemeral?.chooseId ? randomUUID() : undefined
+      const args = cfg.buildArgs(o, effectivePrompt, chosenId)
 
       const env: NodeJS.ProcessEnv = { ...process.env, ...(o.env || {}) }
       const p = spawnProc(cfg.cmd, args, {
@@ -101,97 +128,132 @@ export function cliJsonLinesAdapter(cfg: CliJsonLinesAdapterConfig): AgentAdapte
       const textOf = cfg.textOf ?? ((j: any) => j.delta || j.text || '')
       const usageOf = cfg.usageOf ?? ((j: any) => ({ input: j.input || 0, output: j.output || 0, cost: j.cost ?? null }))
 
-      let text = '', sessionId: string | undefined
+      let text = '', sessionId: string | undefined = chosenId
       let usage: any = { input: 0, output: 0, cost: null }
       let errMsg: string | undefined, fatalError: string | undefined
+      let started = false // the CLI printed an event, so a session may exist
 
-      for await (const line of p.lines) {
-        if (cfg.plainText) {
-          text += line + '\n'
-          yield ev.text(line + '\n') as any
-          continue
-        }
-        const j = parseJsonLine(line)
-        if (j) {
-          yield ev.raw(j) as any
-          const session = cfg.sessionOf?.(j)
-          if (session && session !== sessionId) {
-            sessionId = session
-            yield ev.session(session) as any
+      let removal: Promise<string | undefined> | undefined
+      /** Delete an ephemeral session once. Resolves to a warning if it may remain. */
+      const remove = () =>
+        (removal ??= (async () => {
+          const eph = cfg.ephemeral
+          if (!ephemeral || !eph) return undefined
+          // Nothing to delete when the CLI never started a session.
+          if (!sessionId) return undefined
+          try {
+            if (!SESSION_ID.test(sessionId)) throw new Error('unexpected session id')
+            await eph.remove(sessionId, { cwd: o.cwd, env })
+            return undefined
+          } catch (e: any) {
+            // A CLI that died before its first event (no login, bad flag) created nothing to warn about.
+            if (!started) return undefined
+            return `The ephemeral ${Name} session ${sessionId} may remain in its history: ${e?.message || e}`
           }
-          const error = cfg.errorOf?.(j) ?? (j.type === 'error' ? j.message : undefined)
-          if (error) {
-            errMsg = error || errMsg
-            if (cfg.fatalErrorMatch?.(j)) fatalError = error
-            yield ev.error(error) as any
+        })())
+
+      try {
+        for await (const line of p.lines) {
+          if (cfg.plainText) {
+            text += line + '\n'
+            yield ev.text(line + '\n') as any
+            continue
           }
-          if (textMatch(j)) {
-            const delta = textOf(j)
-            text += delta
-            yield ev.text(delta) as any
-          } else {
-            const tool = cfg.toolEvent ? cfg.toolEvent(j) : null
-            if (tool) {
-              yield ev.tool(tool.name, tool.input) as any
-            } else if (j.type === 'session') {
-              sessionId = j.id
-              yield ev.session(j.id) as any
-            } else if ((cfg.usageMatch?.(j) ?? j.type === 'usage')) {
-              usage = usageOf(j)
-              yield ev.usage(usage.input, usage.output) as any
+          const j = parseJsonLine(line)
+          if (j) {
+            started = true
+            yield ev.raw(j) as any
+            const session = cfg.sessionOf?.(j)
+            if (session && session !== sessionId) {
+              sessionId = session
+              if (!ephemeral) yield ev.session(session) as any
             }
+            const error = cfg.errorOf?.(j) ?? (j.type === 'error' ? j.message : undefined)
+            if (error) {
+              errMsg = error || errMsg
+              if (cfg.fatalErrorMatch?.(j)) fatalError = error
+              yield ev.error(error) as any
+            }
+            if (textMatch(j)) {
+              const delta = textOf(j)
+              text += delta
+              yield ev.text(delta) as any
+            } else {
+              const tool = cfg.toolEvent ? cfg.toolEvent(j) : null
+              if (tool) {
+                yield ev.tool(tool.name, tool.input) as any
+              } else if (j.type === 'session') {
+                sessionId = j.id
+                if (!ephemeral) yield ev.session(j.id) as any
+              } else if ((cfg.usageMatch?.(j) ?? j.type === 'usage')) {
+                usage = usageOf(j)
+                yield ev.usage(usage.input, usage.output) as any
+              }
+            }
+          } else {
+            text += line + '\n'
+            yield ev.text(line + '\n') as any
           }
-        } else {
-          text += line + '\n'
-          yield ev.text(line + '\n') as any
         }
-      }
 
-      const r = await p.wait()
-      if (r.timedOut) {
-        throw new AgentError('TIMEOUT', `${Name} CLI timed out after ${o.timeoutMs}ms`, {
-          agent: cfg.name,
-          partial: text.trim(),
-          timedOut: true,
-        })
-      }
-      if (r.aborted) {
-        throw new AgentError('ABORTED', `${Name} CLI execution was aborted`, {
-          agent: cfg.name,
-          partial: text.trim(),
-        })
-      }
-
-      if (fatalError) {
-        throw new AgentError('AGENT_FAILED', `${Name} reported failure: ${fatalError}`, {
-          agent: cfg.name,
-          exitCode: r.exitCode,
-          stderr: r.stderr,
-          partial: text.trim(),
-        })
-      }
-
-      if (r.exitCode !== 0) {
-        const blob = `${errMsg || ''}\n${r.stderr}`.trim()
-        if (!text && cfg.authRe?.test(blob)) {
-          throw new AgentError('NOT_LOGGED_IN', cfg.authMessage ? cfg.authMessage(blob) : `${Name} CLI is not authenticated: ${blob}`, { agent: cfg.name })
+        const r = await p.wait()
+        if (r.timedOut) {
+          throw new AgentError('TIMEOUT', `${Name} CLI timed out after ${o.timeoutMs}ms`, {
+            agent: cfg.name,
+            partial: text.trim(),
+            timedOut: true,
+          })
         }
-        throw new AgentError('AGENT_FAILED', `${Name} exited with code ${r.exitCode}: ${blob}`, {
-          agent: cfg.name,
-          exitCode: r.exitCode,
-          stderr: r.stderr,
-          partial: text.trim(),
-        })
-      }
+        if (r.aborted) {
+          throw new AgentError('ABORTED', `${Name} CLI execution was aborted`, {
+            agent: cfg.name,
+            partial: text.trim(),
+          })
+        }
 
-      return {
-        text: text.trim(),
-        sessionId,
-        usage,
-        exitCode: r.exitCode,
-        model: o.model || cfg.defaultModel,
-        durationMs: Date.now() - t0,
-        timedOut: false,
+        if (fatalError) {
+          throw new AgentError('AGENT_FAILED', `${Name} reported failure: ${fatalError}`, {
+            agent: cfg.name,
+            exitCode: r.exitCode,
+            stderr: r.stderr,
+            partial: text.trim(),
+          })
+        }
+
+        if (r.exitCode !== 0) {
+          const blob = `${errMsg || ''}\n${r.stderr}`.trim()
+          if (!text && cfg.authRe?.test(blob)) {
+            throw new AgentError('NOT_LOGGED_IN', cfg.authMessage ? cfg.authMessage(blob) : `${Name} CLI is not authenticated: ${blob}`, { agent: cfg.name })
+          }
+          throw new AgentError('AGENT_FAILED', `${Name} exited with code ${r.exitCode}: ${blob}`, {
+            agent: cfg.name,
+            exitCode: r.exitCode,
+            stderr: r.stderr,
+            partial: text.trim(),
+          })
+        }
+
+        const warning = await remove()
+        if (warning) yield ev.error(warning) as any
+
+        return {
+          text: text.trim(),
+          sessionId: ephemeral ? undefined : sessionId,
+          usage,
+          exitCode: r.exitCode,
+          model: o.model || cfg.defaultModel,
+          durationMs: Date.now() - t0,
+          timedOut: false,
+        }
+      } catch (e) {
+        const warning = await remove()
+        if (warning && e instanceof AgentError) e.message += `. ${warning}`
+        throw e
+      } finally {
+        // Also covers a consumer that stops iterating early: the process must be gone first.
+        p.kill()
+        await p.wait().catch(() => {})
+        await remove()
       }
     },
   }

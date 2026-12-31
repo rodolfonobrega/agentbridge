@@ -288,3 +288,20 @@ export function defaultSessionMode(env: NodeJS.ProcessEnv = process.env): 'ephem
   }
   return v === 'new' ? 'new' : 'ephemeral';
 }
+
+/** AGENTBRIDGE_ACP_COMMAND as argv: a command line, or a JSON array when a path contains spaces. */
+export function acpCommand(env: NodeJS.ProcessEnv = process.env): string[] | null {
+  const raw = env.AGENTBRIDGE_ACP_COMMAND?.trim();
+  if (!raw) return null;
+  if (!raw.startsWith('[')) return raw.split(/\s+/);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+  if (!Array.isArray(parsed) || !parsed.length || !parsed.every((a) => typeof a === 'string' && a)) {
+    throw new AgentError('BAD_OPTION', 'AGENTBRIDGE_ACP_COMMAND must be a command line or a JSON array of strings', { agent: 'acp' });
+  }
+  return parsed as string[];
+}

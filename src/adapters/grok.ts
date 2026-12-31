@@ -1,7 +1,7 @@
 // xAI Grok CLI adapter.
 // Supports Grok agent CLI and ACP stdio mode.
 
-import { cliJsonLinesAdapter } from './cli-json-lines.js'
+import { cliJsonLinesAdapter, deleteWithCli } from './cli-json-lines.js'
 
 const MODELS = ['grok-4.7', 'grok-4', 'grok-3']
 
@@ -10,15 +10,20 @@ const adapter = cliJsonLinesAdapter({
   cmd: 'grok',
   models: MODELS,
   defaultModel: 'grok-4.7',
-  buildArgs(o, prompt) {
+  buildArgs(o, prompt, newSessionId) {
     // Grok takes the prompt positionally, before every other flag.
     const args: string[] = ['-p', prompt, '--output-format', 'streaming-json']
+    if (newSessionId) args.push('--session-id', newSessionId)
     if (o.model) args.push('-m', o.model)
     const permissionMode = o.permissions === 'full' ? 'bypassPermissions' : o.permissions === 'plan' ? 'plan' : 'default'
-    args.push('--permission-mode', permissionMode)
+    args.push('--permission-mode', permissionMode, '--no-auto-update')
     if (o.cwd) args.push('--cwd', o.cwd)
     if (o.extraArgs?.length) args.push(...o.extraArgs.map(String))
     return args
+  },
+  ephemeral: {
+    chooseId: true,
+    remove: (id, ctx) => deleteWithCli('grok', ['sessions', 'delete', id], ctx),
   },
   textMatch: (j) => j.type === 'text',
   textOf: (j) => j.data || '',

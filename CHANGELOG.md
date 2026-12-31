@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- On Windows, OpenCode 2.3+ no longer fails shell commands with `opencode-pty request timed out`: `OPENCODE_PTY_BIN` is pointed at a path that cannot exist, unless you set it.
+- A hung `taskkill` can no longer freeze AgentBridge (10 s limit).
+- The `acp` adapter now follows Agent Client Protocol v1. Before, it used method names that no ACP agent implements.
+
+### Changed
+- Fallback chains skip agents that hit a rate limit moments ago in the same process (`AGENTBRIDGE_COOLDOWN=0` to turn off).
+- `agy` and `grok` are run with auto-update off.
+- Ephemeral `acp` runs delete the session, and are refused when the agent cannot delete sessions.
+- New `AGENTBRIDGE_ACP_COMMAND` sets the command the `acp` adapter starts.
+- Ephemeral `cursor`, `gemini` and `grok` runs delete their session afterwards and return no session id. `devin` runs still stay in its history.
+
 ## [0.8.1] - 2026-12-08
 
 ### Changed

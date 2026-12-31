@@ -172,7 +172,7 @@ export function killTree(child?: ChildProcess | null): void {
   if (isWin) {
     let treeKilled = false;
     try {
-      const res = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const res = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10_000 });
       treeKilled = !res.error && res.status === 0;
     } catch {
       /* ignore */

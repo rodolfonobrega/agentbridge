@@ -1,4 +1,5 @@
 // feat-doctor: environment check. Installed? logged in? versions, models, cwd writable, ports free, git present.
+import { acpCommand } from '../core/config.js';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -190,6 +191,17 @@ export interface DoctorResult {
 // Executable name when it differs from the agent name.
 const BIN_NAME: Record<string, string> = { cursor: 'cursor-agent', acp: 'acp-agent' };
 
+function binName(name: string): string {
+  if (name === 'acp') {
+    try {
+      return acpCommand()?.[0] ?? BIN_NAME.acp;
+    } catch {
+      return BIN_NAME.acp;
+    }
+  }
+  return BIN_NAME[name] || name;
+}
+
 function endpointConfigs(): Record<string, any> {
   try {
     return loadEndpoints();
@@ -278,7 +290,7 @@ export async function doctor({
         add(name, st, `endpoint ${ep.baseUrl} reachable${a.models ? `; ${a.models.length} models` : ''}${a.live ? `; live ${a.live.ok ? `ok ${a.live.ms}ms` : 'FAILED: ' + a.live.error}` : ''}`);
         return;
       }
-      const bin = name === 'agy' ? findAgy() : name === 'pi' ? findPi() : resolveBinary(BIN_NAME[name] || name);
+      const bin = name === 'agy' ? findAgy() : name === 'pi' ? findPi() : resolveBinary(binName(name));
       const a: any = (info[name] = {
         installed: !!bin,
         path: bin,

@@ -1257,7 +1257,25 @@ AgentBridge supports an extended roster of modern AI agents and protocols. Curre
 | **xAI Grok** | `grok` | `grok ...` | `grok-4.7`, `grok-4`, `grok-3` |
 | **Google Gemini CLI** | `gemini` | `gemini ...` | `gemini-3.5-flash`, `gemini-3-pro-preview`, `gemini-3.1-flash-lite`, `gemini-2.5-flash`, `gemini-2.5-pro` |
 | **Devin CLI** | `devin` | `devin --permission-mode normal\|dangerous -p -- <prompt>` | `devin-default` (used when no `--model` is given; `default` is also listed) |
-| **Generic ACP** | `acp` | Configurable ACP stdio | Agent Client Protocol JSON-RPC 2.0 |
+| **Generic ACP** | `acp` | `AGENTBRIDGE_ACP_COMMAND` (default `acp-agent`) | chosen with `--model` when the agent offers a model option |
+
+### Ephemeral runs on Cursor, Gemini, Grok and Devin
+
+These CLIs have no "do not save" switch, so an ephemeral run is saved and then deleted, also after a failure, timeout or abort. A failed delete is reported as an `error` event (or appended to the error).
+
+- **Gemini:** `gemini --delete-session <id>`.
+- **Grok:** `grok sessions delete <id>`.
+- **Cursor:** there is no delete command. AgentBridge removes the chat directories named after the run's id under `~/.cursor`, `CURSOR_CONFIG_DIR` and `CURSOR_DATA_DIR`. Cursor does not document this layout, so a CLI update can break it.
+- **Devin:** runs stay in its history. Deleting is only possible inside its interactive session.
+
+### Generic ACP
+
+`acp` drives any [Agent Client Protocol](https://agentclientprotocol.com) v1 agent over stdio. Set the command that starts it, for example `AGENTBRIDGE_ACP_COMMAND="opencode acp"` (use a JSON array such as `["C:/Program Files/x/agent.exe","acp"]` when a path contains spaces).
+
+- **Ephemeral runs (the default) delete the session.** AgentBridge calls `session/delete` after the turn, also after a timeout or abort. An agent that does not advertise `sessionCapabilities.delete` is refused with `BAD_OPTION` before a session is created; `--session new` accepts that the run stays in its history. A failed delete is reported as an `error` event (or appended to the error). Killing AgentBridge itself mid-run leaves the session behind.
+- Sessions: `ephemeral` and `new` only.
+- Permissions: AgentBridge answers the agent's permission requests (`read-only` and `plan` allow reading, searching and fetching; `edit` also allows file changes; `full` allows everything). It cannot stop a tool the agent runs without asking.
+- A system prompt is sent at the start of the user prompt, because ACP v1 has no portable field for it.
 
 
 ---
@@ -1356,6 +1374,8 @@ r.fallback // { used: 'codex', attempts: [{ agent: 'claude', code: 'RATE_LIMITED
 - **Side-effect guard:** if the failed attempt already ran tools under `edit`/`full` permissions, the chain stops instead of re-running the task on a half-changed tree.
 - Works in the library, the CLI (`--fallback`, also on `ab serve`), the MCP `ask_*` tools (`fallback` argument) and the proxy (which answers 429 with `retry-after`). Telemetry and context policy are attributed to the agent that actually answered.
 - Limitation: the exact wording of each vendor's real limit message could not be provoked live; classification is tested with the vendors' documented messages plus a real HTTP 429 fixture.
+
+**Recently limited agents are skipped.** In a long-lived process (MCP bridge, proxy, library), a fallback chain skips an agent that answered `RATE_LIMITED` a moment ago: for the time the provider asked, else 10 minutes for a spent quota and 1 minute for other limits, never more than an hour. It only applies to agents given by name, only when a `fallback` is set, never to a `continue` or `fork` session, and if every agent in the chain is cooling down they are tried anyway. A different `env` (another account) is tracked separately. The memory is per process, so one-shot `ab run` calls do not share it. `AGENTBRIDGE_COOLDOWN=0` turns it off.
 
 ## Antigravity CLI (`agy`)
 

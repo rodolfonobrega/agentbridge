@@ -150,50 +150,6 @@ test('codex daemon approval handler responds correctly by permissions', () => {
   }
 });
 
-test('ACP adapter handles in-flight tool approval and session deltas', async () => {
-  const { makeAcpAdapter } = await import('../dist/adapters/acp.js');
-  const mockScript = `
-    const readline = require('readline');
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-    rl.on('line', (line) => {
-      try {
-        const j = JSON.parse(line);
-        if (j.method === 'initialize') {
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { capabilities: {} } }) + '\\n');
-        } else if (j.method === 'session/prompt') {
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/created', params: { sessionId: 'sess-123' } }) + '\\n');
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tool/requestApproval', params: { tool: 'deploy' } }) + '\\n');
-        } else if (j.id === 99) {
-          if (j.result && j.result.approved) {
-            process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'text/delta', params: { delta: 'APPROVED_AND_DONE' } }) + '\\n');
-            process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'turn/completed', params: { usage: { inputTokens: 10, outputTokens: 20 } } }) + '\\n');
-          }
-        }
-      } catch (e) {}
-    });
-  `;
-
-  const adapter = makeAcpAdapter({
-    command: process.execPath,
-    args: ['-e', mockScript],
-  });
-
-  const gen = adapter.run({ prompt: 'deploy app', permissions: 'full' });
-  const events = [];
-  let n = await gen.next();
-  while (!n.done) {
-    events.push(n.value);
-    n = await gen.next();
-  }
-  const res = n.value;
-
-  assert.equal(res.text, 'APPROVED_AND_DONE');
-  assert.equal(res.sessionId, 'sess-123');
-  assert.equal(res.usage.input, 10);
-  assert.equal(res.usage.output, 20);
-  assert.ok(events.some((e) => e.type === 'tool' && e.name === 'acp:approval'));
-});
-
 test('AsyncQueue: fail() must reject a suspended consumer; close() must end it normally', async () => {
   const err = new AgentError('ABORTED', 'Codex turn aborted', { agent: 'codex' });
 
@@ -300,22 +256,6 @@ test('codex daemon drops notifications belonging to another turn or thread', () 
   assert.equal(closed, 1);
 });
 
-const acpErrScript = (exitCode) => `
-  const readline = require('readline');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-  rl.on('line', (line) => {
-    try {
-      const j = JSON.parse(line);
-      if (j.method === 'initialize') {
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { capabilities: {} } }) + '\\n');
-      } else if (j.method === 'session/prompt') {
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: j.id, error: { code: -32000, message: 'model exploded' } }) + '\\n');
-        process.exit(${exitCode});
-      }
-    } catch (e) {}
-  });
-`;
-
 // adapter.run() is a generator method: drain it to completion so assert.rejects sees the throw
 const drainRun = (gen) => (async () => {
   for (;;) {
@@ -323,24 +263,6 @@ const drainRun = (gen) => (async () => {
     if (n.done) return n.value;
   }
 })();
-
-test('ACP adapter fails the run on a JSON-RPC error response (exit 0)', async () => {
-  const { makeAcpAdapter } = await import('../dist/adapters/acp.js');
-  const adapter = makeAcpAdapter({ command: process.execPath, args: ['-e', acpErrScript(0)] });
-  await assert.rejects(
-    drainRun(adapter.run({ prompt: 'deploy app', permissions: 'full' })),
-    (e) => e instanceof AgentError && e.code === 'AGENT_FAILED' && /ACP agent error -32000/.test(e.message) && /model exploded/.test(e.message)
-  );
-});
-
-test('ACP adapter fails the run on a JSON-RPC error response (exit 1)', async () => {
-  const { makeAcpAdapter } = await import('../dist/adapters/acp.js');
-  const adapter = makeAcpAdapter({ command: process.execPath, args: ['-e', acpErrScript(1)] });
-  await assert.rejects(
-    drainRun(adapter.run({ prompt: 'deploy app', permissions: 'full' })),
-    (e) => e instanceof AgentError && e.code === 'AGENT_FAILED' && /model exploded/.test(e.message)
-  );
-});
 
 const acpInitErrScript = `
   const readline = require('readline');
@@ -362,29 +284,6 @@ test('ACP adapter fails fast when the initialize handshake returns an error', as
   await assert.rejects(
     drainRun(adapter.run({ prompt: 'x', permissions: 'full' })),
     (e) => e instanceof AgentError && e.code === 'AGENT_FAILED' && /handshake refused/.test(e.message)
-  );
-});
-
-const acpExitScript = `
-  const readline = require('readline');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: false });
-  rl.on('line', (line) => {
-    try {
-      const j = JSON.parse(line);
-      if (j.method === 'initialize') {
-        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: j.id, result: { capabilities: {} } }) + '\\n');
-        process.exit(1);
-      }
-    } catch (e) {}
-  });
-`;
-
-test('ACP adapter fails when the process exits nonzero with no text and no completion', async () => {
-  const { makeAcpAdapter } = await import('../dist/adapters/acp.js');
-  const adapter = makeAcpAdapter({ command: process.execPath, args: ['-e', acpExitScript] });
-  await assert.rejects(
-    drainRun(adapter.run({ prompt: 'x', permissions: 'full' })),
-    (e) => e instanceof AgentError && e.code === 'AGENT_FAILED' && /exited with code 1/.test(e.message)
   );
 });
 
