@@ -154,7 +154,10 @@ test('transcript deletion is exact and confined to the expected roots', () => {
   const cx = path.join(dir, `rollout-2026-01-02T00-00-00-${id}.jsonl`), decoy = path.join(dir, `rollout-2026-01-02T00-00-00-${other}.jsonl`);
   const outside = path.join(root, 'outside.jsonl'); writeFileSync(outside, 'keep');
   writeFileSync(cx, 'x'); writeFileSync(decoy, 'x');
-  symlinkSync(outside, path.join(dir, `rollout-link-${id}.jsonl`));
+  // A file symlink needs Developer Mode on Windows; a junction with a transcript's name is a link all the same.
+  const link = path.join(dir, `rollout-link-${id}.jsonl`);
+  if (process.platform === 'win32') symlinkSync(mkdtempSync(path.join(root, 'outside-dir-')), link, 'junction');
+  else symlinkSync(outside, link);
   assert.deepEqual(removeTranscript({ agent: 'codex', id }), [cx]);
   assert.ok(!existsSync(cx) && existsSync(decoy) && existsSync(outside));
 });

@@ -7,6 +7,44 @@ import path from 'node:path';
 import { runBudgeted } from './budget.js';
 import { seedProjectSkills } from '../core/shared-resources.js';
 
+// Windows: Node's cp recreates a junction as a directory symlink, which needs Developer Mode or elevation
+// (EPERM). Copy everything but the links, then recreate each one, directories as junctions.
+function makeLink(src: string, dest: string): void {
+  const raw = readlinkSync(src);
+  let dir = false;
+  try {
+    dir = statSync(src).isDirectory();
+  } catch {
+    /* dangling: recreate as a file link */
+  }
+  mkdirSync(path.dirname(dest), { recursive: true });
+  symlinkSync(dir ? path.resolve(path.dirname(dest), raw) : raw, dest, dir ? 'junction' : 'file');
+}
+
+/** `skip` names are not copied. Links are kept as links, never followed. */
+function copyPlan(src: string, dest: string, skip: string[]) {
+  const links: Array<[string, string]> = [];
+  const filter = (s: string) => {
+    if (skip.includes(path.basename(s))) return false;
+    if (process.platform !== 'win32' || !lstatSync(s).isSymbolicLink()) return true;
+    links.push([s, path.join(dest, path.relative(src, s))]);
+    return false;
+  };
+  return { links, options: { recursive: true, dereference: false, verbatimSymlinks: true, filter } };
+}
+
+function copyTree(src: string, dest: string, skip: string[] = []): void {
+  const { links, options } = copyPlan(src, dest, skip);
+  cpSync(src, dest, options);
+  for (const [from, to] of links) makeLink(from, to);
+}
+
+async function copyTreeAsync(src: string, dest: string, skip: string[] = []): Promise<void> {
+  const { links, options } = copyPlan(src, dest, skip);
+  await fsp.cp(src, dest, options);
+  for (const [from, to] of links) makeLink(from, to);
+}
+
 const G = [
   '-c',
   'user.name=agentbridge',
@@ -287,7 +325,7 @@ export function createSandbox(cwd = process.cwd()): Sandbox {
           const dst = path.join(wt, relPath);
           try {
             mkdirSync(path.dirname(dst), { recursive: true });
-            cpSync(src, dst, { recursive: true, verbatimSymlinks: true });
+            copyTree(src, dst);
             dirty = true;
           } catch (err: any) {
             throw new Error(`Failed to copy untracked path "${relPath}" into sandbox worktree: ${err.message}`);
@@ -323,15 +361,7 @@ export function createSandbox(cwd = process.cwd()): Sandbox {
   };
   try {
     mkdirSync(root);
-    cpSync(cwd, root, {
-      recursive: true,
-      dereference: false,
-      verbatimSymlinks: true,
-      filter: (s) => {
-        const b = path.basename(s);
-        return b !== 'node_modules' && b !== '.git';
-      },
-    });
+    copyTree(cwd, root, ['node_modules', '.git']);
     normalizeSandboxLinks(root, cwd);
     git(root, ['init', '-q']);
     git(root, ['add', '-A']);
@@ -404,7 +434,7 @@ export async function createSandboxAsync(cwd = process.cwd()): Promise<Sandbox> 
             const dst = path.join(wt, relPath);
             try {
               await fsp.mkdir(path.dirname(dst), { recursive: true });
-              await fsp.cp(src, dst, { recursive: true, verbatimSymlinks: true });
+              await copyTreeAsync(src, dst);
               dirty = true;
             } catch (err: any) {
               throw new Error(`Failed to copy untracked path "${relPath}" into sandbox worktree: ${err.message}`);
@@ -429,15 +459,7 @@ export async function createSandboxAsync(cwd = process.cwd()): Promise<Sandbox> 
     }
     const root = path.join(dir, 'copy');
     await fsp.mkdir(root);
-    await fsp.cp(cwd, root, {
-      recursive: true,
-      dereference: false,
-      verbatimSymlinks: true,
-      filter: (s) => {
-        const b = path.basename(s);
-        return b !== 'node_modules' && b !== '.git';
-      },
-    });
+    await copyTreeAsync(cwd, root, ['node_modules', '.git']);
     await normalizeSandboxLinksAsync(root, cwd);
     await gitAsync(root, ['init', '-q']);
     await gitAsync(root, ['add', '-A']);

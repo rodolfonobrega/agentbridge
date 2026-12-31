@@ -327,6 +327,7 @@ export function makeAcpAdapter(config: AcpAdapterOptions = {}): AgentAdapter {
           model: o.model || 'default',
           durationMs: Date.now() - t0,
           timedOut: false,
+          ...(warning ? { warnings: [warning] } : {}),
         };
       } catch (e) {
         const warning = await dispose();

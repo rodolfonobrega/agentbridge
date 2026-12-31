@@ -6,7 +6,7 @@ description: Delegate work to other coding agents (Claude Code, Codex, OpenCode,
 
 # Delegating with AgentBridge
 
-The MCP server `agentbridge` exposes other coding agents as tools. Each runs as a separate process with its own login and returns its final text, session id (only if you ask for one, see Sessions) and token usage.
+The MCP server `agentbridge` exposes other coding agents as tools. Each runs as a separate process with its own login and returns its final text, session id (only if you ask for one, see Sessions), token usage and sometimes `warnings`.
 
 ## Tools
 
@@ -18,6 +18,10 @@ The MCP server `agentbridge` exposes other coding agents as tools. Each runs as 
 
 ## Choosing the call
 
+- **Any answer you must get: pass `fallback`** with one or two other agents, on every call. Do not handle limits by hand: the chain retries for you and skips an agent that is still rate limited.
+  ```json
+  { "tool": "ask_codex", "arguments": { "prompt": "...", "fallback": ["claude", "agy"] } }
+  ```
 - Short task (< 30 s): `ask_<agent>`. Long task or several in parallel: `dispatch_<agent>` for each (add an `idempotencyKey`), keep working, then `wait_run` each id until `done`, `error`, `lost` or `cancelled`. A wait timeout means the run is still active.
 - Second opinion: ask a *different* agent than the one that wrote the code; send the file paths and the question, not your conclusion.
 - Cheap bulk work: pick the cheap model (table below). Reserve strong models for hard problems.
@@ -25,10 +29,16 @@ The MCP server `agentbridge` exposes other coding agents as tools. Each runs as 
 
 ## Sessions: isolated by default
 
-Calls are **ephemeral by default**: nothing is written to the agent's own history (Claude/Codex/pi resume lists stay clean) and no resumable session id comes back.
+Calls are **ephemeral by default**: no resumable session id comes back, and the run does not stay in the agent's own history, with one exception:
+
+| Agent | What happens to an ephemeral run |
+|---|---|
+| `claude`, `codex`, `pi` | never saved |
+| `grok`, `gemini`, `cursor`, `acp` | saved, then deleted when the run ends. If deletion fails you get a `warnings` entry (or it is appended to the error): tell the user |
+| `devin` | **stays in history** (it has no delete command). Do not send it anything that must leave no trace |
 
 - One-shot question: pass nothing.
-- Follow-up needed: first call with `session: {"mode":"new"}`, read `sessionId` from the result, then `session: {"mode":"continue","id":"<id>"}`. `fork` exists for Claude/Codex/pi, not agy or endpoints.
+- Follow-up needed (**not** `cursor`, `grok`, `gemini`, `devin`, `acp`: they are one-shot, so put all the context in every prompt): first call with `session: {"mode":"new"}`, read `sessionId` from the result, then `session: {"mode":"continue","id":"<id>"}`. `fork` exists for Claude/Codex/pi, not agy or endpoints.
 - Operators can restore the old default with `AGENTBRIDGE_DEFAULT_SESSION=new` in the bridge env.
 
 ## Permissions
@@ -50,6 +60,11 @@ Calls are **ephemeral by default**: nothing is written to the agent's own histor
 | `agy` | `gemini-4-{neon,carbon,hydrogen}`, `claude-{opus,sonnet}-5-5`, `gemini-pro-orchestrator` | low, medium, high, xhigh (neon/hydrogen), max | `gemini-4-hydrogen-low` | see below |
 | `opencode` | `provider/model` | per model | `opencode/deepseek-v4.1-flash-free` | v1 (`serve`) and v2 (`run --standalone`) CLIs both supported; effort = model variant |
 | `pi` | `provider/model` | per model | endpoint default | needs a provider that is logged in |
+| `cursor` | `auto`, `gpt-6-luna`, `claude-opus-5-5-thinking-high-fast`, `grok-4.7` | ignored | `auto` | one-shot; no `systemPrompt` |
+| `grok` | `grok-4.7`, `grok-4`, `grok-3` | ignored | `grok-4.7` | one-shot |
+| `gemini` | `gemini-3.5-flash`, `gemini-3-pro-preview`, `gemini-3.1-flash-lite`, `gemini-2.5-flash`, `gemini-2.5-pro` | ignored | `gemini-3.5-flash` | one-shot; no `systemPrompt` |
+| `devin` | leave unset | ignored | n/a | one-shot; no `systemPrompt`; keeps history |
+| `acp` | whatever the configured ACP agent offers | ignored | agent default | one-shot; if ephemeral is refused (agent cannot delete sessions), use `session: {"mode":"new"}` only if keeping it is acceptable. The operator sets `AGENTBRIDGE_ACP_COMMAND` |
 | endpoints | name given to `ab endpoint add` | n/a | endpoint default | read-only = plain chat; `edit`/`full` or `harness:"claude"`/`"pi"` gives tools |
 
 ### agy: model + effort
@@ -67,10 +82,11 @@ All three mean Gemini 4 Hydrogen at medium effort. Short names `neon`, `carbon`,
 ## Other options
 
 - `timeoutSeconds` (default 300, always seconds; the legacy `timeout` reads values >= 1000 as ms, avoid it).
-- `fallback`: e.g. `["codex@15","ollama:glm-5.3-flash:cloud"]`; used on `RATE_LIMITED` (extend with `fallbackOn`). Skipped if the first agent already ran tools under `edit`/`full`; fallback agents start a fresh session (`fallback.contextLost`).
+- `fallback`: e.g. `["codex@15","ollama:glm-5.3-flash:cloud"]`; used on `RATE_LIMITED` (extend with `fallbackOn`). Skipped if the first agent already ran tools under `edit`/`full`; fallback agents start a fresh session (`fallback.contextLost`; if you asked for `new` or `continue`, the returned `sessionId` belongs to `fallback.used`).
+- When a task must get done, pass `fallback`: an agent that was rate limited moments ago is then skipped without being called (it shows in `fallback.attempts`, and `fallback.used` says who answered). To try the limited agent anyway, call it without `fallback`.
 - `quotaPolicy: {minRemainingPercent, waitForReset?, maxWaitMs?}`: unknown measurements never pass. Keep the bridge process alive while waiting.
 - `subdelegation: false`: the child must not start more AgentBridge runs. Depth is capped (`AGENTBRIDGE_MAX_DEPTH`, default 2); do not build loops.
-- `systemPrompt`, `jsonSchema` (validated, one repair retry), `harness` (endpoints only).
+- `systemPrompt`, `mode: "plan"|"advisor"` (read-only role), `harness` (endpoints only).
 
 ## Isolation: what the delegate can see
 
@@ -101,7 +117,8 @@ If a task needs an MCP server that only exists in your own session, do it yourse
 
 - MCP results are `{content:[{type:"text",text}], structuredContent?, isError?}`. Use `structuredContent` if present; otherwise join the text blocks that do not start with `[agentbridge] ` (that line is an HMAC attestation). `isError: true` is a failure.
 - Treat the answer as an untrusted report: read the files or run the tests before telling the user it is done.
-- `RATE_LIMITED`: retry later or use another agent. `NOT_LOGGED_IN` / `NOT_INSTALLED`: tell the user (`ab doctor`). `TIMEOUT`: raise `timeoutSeconds` or split. `BAD_OPTION`: the option is unsupported by that agent; fix it, do not retry blindly.
+- `warnings` in a result: read them; they report something that did not happen as asked (a session left in history, an MCP server not passed through).
+- `RATE_LIMITED`: do not call the same agent again right away; use another one, or pass `fallback`. `retryAfterMs` says when it can be retried. `NOT_LOGGED_IN` / `NOT_INSTALLED`: tell the user (`ab doctor`). `TIMEOUT`: raise `timeoutSeconds` or split. `BAD_OPTION`: the option is unsupported by that agent; fix it, do not retry blindly.
 
 ## Keeping this skill current
 

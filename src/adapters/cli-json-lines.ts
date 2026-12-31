@@ -97,7 +97,8 @@ export function cliJsonLinesAdapter(cfg: CliJsonLinesAdapterConfig): AgentAdapte
       if (o.offline) {
         throw new AgentError('BAD_OPTION', `Offline mode is not supported by ${Name} CLI adapter`, { agent: cfg.name })
       }
-      if (o.systemPrompt && cfg.unsupportedSystemPrompt) {
+      // A role (mode plan/advisor) is carried in the prompt; a caller's own systemPrompt is refused.
+      if (o.systemPrompt && cfg.unsupportedSystemPrompt && !o.mode) {
         throw new AgentError('BAD_OPTION', `${Name} CLI adapter does not support systemPrompt`, { agent: cfg.name })
       }
       if (o.images?.length) {
@@ -105,7 +106,7 @@ export function cliJsonLinesAdapter(cfg: CliJsonLinesAdapterConfig): AgentAdapte
       }
 
       const t0 = Date.now()
-      let effectivePrompt = o.prompt
+      let effectivePrompt = cfg.unsupportedSystemPrompt && o.systemPrompt ? `${o.systemPrompt}\n\n${o.prompt}` : o.prompt
       if (o.permissions === 'read-only') {
         effectivePrompt = `[READ-ONLY MODE: Do NOT edit files or run modifying commands]\n\n${effectivePrompt}`
       } else if (o.permissions === 'plan') {
@@ -244,6 +245,7 @@ export function cliJsonLinesAdapter(cfg: CliJsonLinesAdapterConfig): AgentAdapte
           model: o.model || cfg.defaultModel,
           durationMs: Date.now() - t0,
           timedOut: false,
+          ...(warning ? { warnings: [warning] } : {}),
         }
       } catch (e) {
         const warning = await remove()

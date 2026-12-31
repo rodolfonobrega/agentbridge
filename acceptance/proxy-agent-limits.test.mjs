@@ -142,7 +142,7 @@ test('stale cleanup removes only marked, old, dead-pid ab-wt-* dirs directly in 
   const outside = mkdtempSync(path.join(T, 'outside-'));
   writeFileSync(path.join(outside, SANDBOX_MARKER), JSON.stringify({ v: 1, pid: dead, origin: '/x', mode: 'copy', created: 1 }));
   writeFileSync(path.join(outside, 'precious.txt'), 'x');
-  symlinkSync(outside, path.join(T, 'ab-wt-FFFFFF'), 'dir');
+  symlinkSync(outside, path.join(T, 'ab-wt-FFFFFF'), process.platform === 'win32' ? 'junction' : 'dir');
 
   const removed = await cleanupStaleSandboxes({ ttlMs: 30 * 60_000 });
   assert.deepEqual(removed, [gone]);

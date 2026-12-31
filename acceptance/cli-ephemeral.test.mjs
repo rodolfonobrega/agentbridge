@@ -102,3 +102,34 @@ for (const name of ['gemini', 'grok']) {
     assert.ok(events.some((e) => e.type === 'error' && /may remain/.test(e.message)));
   });
 }
+
+// Through the MCP tools, as an agent driving AgentBridge calls them.
+const mcp = async (s, name, args = {}, extra = {}) => {
+  const { callAny } = await import('../dist/bridge/mcp.js');
+  const env = { ...process.env, ...s.env, ...extra, AGENTBRIDGE_HOME: path.join(s.root, 'ab-home') };
+  const saved = { ...process.env };
+  Object.assign(process.env, s.env, extra); // the adapter's child inherits the bridge's environment
+  try {
+    return await callAny(`ask_${name}`, { prompt: 'hi', cwd: s.root, ...args }, { env });
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+};
+
+test('MCP: a session that could not be deleted is reported to the caller', T, async (t) => {
+  const r = await mcp(setup(t), 'grok', {}, { FAKE_DELETE: 'fails' });
+  assert.match(r.structuredContent.warnings[0], /may remain/);
+  assert.ok(r.content.some((c) => /^\[agentbridge\] WARNING: .*may remain/.test(c.text)));
+});
+
+for (const name of ['gemini', 'cursor']) {
+  test(`MCP: ${name} accepts role modes and subdelegation:false although it has no system prompt`, T, async (t) => {
+    for (const args of [{ mode: 'advisor' }, { mode: 'plan' }, { subdelegation: false }]) {
+      const s = setup(t);
+      assert.equal((await mcp(s, name, args)).structuredContent.text, 'ok', JSON.stringify(args));
+      assert.match(JSON.stringify(s.calls()[0]), args.mode ? /ROLE|advis|plan/i : /Do this task yourself/);
+    }
+    await assert.rejects(mcp(setup(t), name, { systemPrompt: 'mine' }), { code: 'BAD_OPTION' });
+  });
+}

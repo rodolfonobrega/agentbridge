@@ -394,7 +394,7 @@ export async function* run(agent: string | AgentAdapter, opts: RunOptions): Asyn
     return {
       ...keep,
       ...(next.model ? { model: next.model } : {}),
-      ...(session?.mode === 'ephemeral' ? { session } : {}),
+      ...(session ? { session: { mode: session.mode === 'ephemeral' ? 'ephemeral' : 'new' } } : {}),
       ...(dangerouslySkipPermissions && nextIsClaude ? { dangerouslySkipPermissions: true } : {}),
       ...(yolo && nextIsCodex ? { yolo: true } : {}),
     };
@@ -582,7 +582,7 @@ async function* runQuotaRouted(agent: string | AgentAdapter, options: RunOptions
       ...(selection.model ? { model: selection.model } : {}),
       ...(extraArgs && selectedIndex === 0 ? { extraArgs } : {}),
       ...(effort && selectedIndex === 0 ? { effort } : {}),
-      ...(selectedIndex === 0 ? (session ? { session } : {}) : session?.mode === 'ephemeral' ? { session } : {}),
+      ...(session ? { session: selectedIndex === 0 ? session : { mode: session.mode === 'ephemeral' ? 'ephemeral' : 'new' } } : {}),
       ...(dangerouslySkipPermissions && isClaude ? { dangerouslySkipPermissions: true } : {}),
       ...(yolo && primaryName === 'codex' && selectedName.toLowerCase() === 'codex' ? { yolo: true } : {}),
     };

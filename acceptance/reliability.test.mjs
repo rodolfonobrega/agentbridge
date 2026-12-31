@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import http from 'node:http';
+import { PassThrough } from 'node:stream';
 import path from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { agyEnv, openCodeEnv } from '../dist/core/cli-env.js';
@@ -10,6 +11,7 @@ process.env.AGENTBRIDGE_HOME = mkdtempSync(path.join(os.tmpdir(), 'ab-rel-home-'
 const { run, AgentError } = await import('../dist/index.js');
 const { saveEndpoint } = await import('../dist/adapters/endpoint.js');
 const { clearCooldowns } = await import('../dist/core/cooldown.js');
+const { callAny, allTools, serve } = await import('../dist/bridge/mcp.js');
 
 // Protocol-level fixtures: a real rate limit cannot be provoked on demand, so local HTTP endpoints answer 429 or succeed.
 const hits = {};
@@ -113,3 +115,65 @@ test('adapter objects are never skipped: two of them may share a name', async ()
   await drain(limited, { fallback: ['b'] });
   assert.equal(limited.calls, 2);
 });
+
+// The same behaviour through the MCP tools, which is what an agent driving AgentBridge actually calls.
+const ask = (name, args = {}) => callAny(`ask_${name}`, { prompt: 'x', ...args }, { env: { ...process.env } });
+
+test('MCP: a fallback chain skips the agent that was just rate limited', async () => {
+  down.add('a');
+  await ask('a', { fallback: ['b'] });
+  const before = hits.a;
+  const r = (await ask('a', { fallback: ['b'] })).structuredContent;
+  assert.equal(hits.a, before);
+  assert.equal(r.text, 'b');
+  assert.equal(r.fallback.used, 'b');
+  assert.equal(r.fallback.attempts[0].code, 'RATE_LIMITED');
+});
+
+test('MCP: a limit hit without fallback is remembered; calling without fallback still tries', async () => {
+  down.add('a');
+  await assert.rejects(ask('a'), { code: 'RATE_LIMITED' });
+  const before = hits.a;
+  assert.equal((await ask('a', { fallback: ['b'] })).structuredContent.text, 'b');
+  assert.equal(hits.a, before);
+  down.clear();
+  assert.equal((await ask('a')).structuredContent.text, 'a');
+});
+
+test('MCP: tool schemas tell the caller what each agent cannot do', () => {
+  const tools = Object.fromEntries(allTools({}).map((t) => [t.name, t]));
+  for (const name of ['cursor', 'grok', 'gemini', 'devin', 'acp']) {
+    assert.doesNotMatch(tools[`ask_${name}`].inputSchema.properties.session.description, /mode:"continue"/);
+    assert.match(tools[`dispatch_${name}`].description, /continue\/fork/);
+  }
+  assert.match(tools.ask_devin.description, /STAYS in the Devin history/);
+  assert.match(tools.ask_claude.inputSchema.properties.session.description, /continue/);
+});
+
+
+test('a fallback from a resumable session starts a new resumable one', async () => {
+  const seen = [];
+  const limited = { name: 'fake', async *run() { throw new AgentError('RATE_LIMITED', '429'); } };
+  const { saveEndpoint: save } = await import('../dist/adapters/endpoint.js');
+  save('s', { baseUrl: `http://127.0.0.1:${srv.address().port}/s/v1`, defaultModel: 'm' });
+  for (const mode of ['continue', 'fork', 'new']) {
+    const { result } = await drain(limited, { session: { mode, ...(mode === 'new' ? {} : { id: 'abc' }) }, fallback: ['s'] });
+    seen.push(Boolean(result.sessionId && result.sessionId !== 'abc'));
+  }
+  assert.deepEqual(seen, [true, true, true]);
+});
+
+test('MCP: the RATE_LIMITED error says what to do next', async () => {
+  down.add('a');
+  retryAfter = '600';
+  const out = new PassThrough();
+  const input = new PassThrough();
+  const reply = new Promise((ok) => out.once('data', (d) => ok(JSON.parse(String(d)))));
+  serve({ input, output: out, env: { ...process.env } });
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_a', arguments: { prompt: 'x' } } }) + '\n');
+  const text = (await reply).result.content[0].text;
+  assert.match(text, /^RATE_LIMITED/);
+  assert.match(text, /do not call a again for about 600s/);
+  assert.match(text, /fallback/);
+});
+
