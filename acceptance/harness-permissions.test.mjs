@@ -58,7 +58,7 @@ test('Grok uses the documented streaming JSON protocol and retains its ending se
   const fake = withFakeGrok(t);
   const prompt = 'inspect this workspace';
   const cwd = process.cwd();
-  const { result, events } = await runGrok({ prompt, cwd, permissions: 'read-only', env: fake.env });
+  const { result, events } = await runGrok({ prompt, cwd, permissions: 'read-only', env: fake.env, session: { mode: 'new' } });
   const args = JSON.parse(readFileSync(fake.argsFile, 'utf8'));
 
   assert.deepEqual(args.slice(0, 4), [
@@ -81,7 +81,7 @@ test('Grok uses the documented streaming JSON protocol and retains its ending se
 
 test('Grok full permissions use the documented bypassPermissions mode', async (t) => {
   const fake = withFakeGrok(t);
-  await runGrok({ prompt: 'inspect this workspace', permissions: 'full', env: fake.env });
+  await runGrok({ prompt: 'inspect this workspace', permissions: 'full', env: fake.env, session: { mode: 'new' } });
   const args = JSON.parse(readFileSync(fake.argsFile, 'utf8'));
   const at = args.indexOf('--permission-mode');
   assert.notEqual(at, -1);
@@ -90,7 +90,7 @@ test('Grok full permissions use the documented bypassPermissions mode', async (t
 
 test('Grok plan permissions use the native plan mode', async (t) => {
   const fake = withFakeGrok(t);
-  await runGrok({ prompt: 'inspect this workspace', permissions: 'plan', env: fake.env });
+  await runGrok({ prompt: 'inspect this workspace', permissions: 'plan', env: fake.env, session: { mode: 'new' } });
   const args = JSON.parse(readFileSync(fake.argsFile, 'utf8'));
   const at = args.indexOf('--permission-mode');
   assert.notEqual(at, -1);

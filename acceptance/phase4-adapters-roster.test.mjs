@@ -292,7 +292,7 @@ if (mode === 'happy') {
   try {
     // behavior parity: argv order, prompt prefix, event mapping, result fields
     const dumpFile = path.join(dir, 'args.json');
-    const { events, result } = await drain({ model: 'gpt-6-luna', extraArgs: ['--fake-mode', 'happy', '--fake-args-file', dumpFile] });
+    const { events, result } = await drain({ session: { mode: 'new' }, model: 'gpt-6-luna', extraArgs: ['--fake-mode', 'happy', '--fake-args-file', dumpFile] });
     assert.deepEqual(JSON.parse(readFileSync(dumpFile, 'utf8')), [
       '--print', '--output-format', 'stream-json', '--model', 'gpt-6-luna', '--mode', 'ask', '--fake-mode', 'happy', '--fake-args-file', dumpFile,
       '--', '[READ-ONLY MODE: Do NOT edit files or run modifying commands]\n\ntest prompt',

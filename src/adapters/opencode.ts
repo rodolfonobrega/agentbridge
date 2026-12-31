@@ -1,4 +1,5 @@
 // opencode adapter.
+import { openCodeEnv } from '../core/cli-env.js';
 import { readFileSync, existsSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -104,7 +105,7 @@ function minimalEnv(extra: Record<string, string | undefined> = {}): NodeJS.Proc
   for (const [k, v] of Object.entries(process.env)) {
     if (allow.has(k.toUpperCase())) out[k] = v;
   }
-  return { ...out, ...extra };
+  return openCodeEnv({ ...out, ...extra });
 }
 
 export interface Redactor {

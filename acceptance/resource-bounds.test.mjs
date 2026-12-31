@@ -181,3 +181,21 @@ test('/api/stats keeps the event loop responsive with a slow opencode and caches
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('endpoint URLs with a huge run of slashes are trimmed in linear time', async () => {
+  const { loadEndpoints, saveEndpoint } = await import('../dist/adapters/endpoint.js');
+  const env = { ...process.env, AGENTBRIDGE_HOME: mkdtempSync(path.join(tmpdir(), 'ab-slash-')) };
+  const started = Date.now();
+  saveEndpoint('slashy', { baseUrl: 'http://127.0.0.1:1/' + '/'.repeat(100000) + 'v1///', defaultModel: 'm' }, env);
+  assert.ok(loadEndpoints(env).slashy.baseUrl.endsWith('/v1'));
+  assert.ok(Date.now() - started < 2000);
+});
+
+test('policy and window names cannot reach Object.prototype', async () => {
+  const { setPolicy, setContextWindow } = await import('../dist/index.js');
+  const env = { ...process.env, AGENTBRIDGE_HOME: mkdtempSync(path.join(tmpdir(), 'ab-proto-')) };
+  assert.throws(() => setPolicy({ agent: '__proto__' }, { warn: 0.5 }, env), /reserved/);
+  assert.throws(() => setContextWindow('__proto__', 'm', 10, env), /reserved/);
+  assert.equal({}.warn, undefined);
+  assert.equal({}.m, undefined);
+});

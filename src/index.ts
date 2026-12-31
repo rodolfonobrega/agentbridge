@@ -8,6 +8,7 @@ import { SubagentRoster } from './bridge/subagent-roster.js';
 import { resolvePermissionLevel, defaultSessionMode, PERMISSION_RANK } from './core/config.js';
 import { formatMemoryForPrompt } from './telemetry/memory.js';
 import { supportsProactiveQuota } from './quota/proactive.js';
+import { cooldownKey, cooldownLeft, markLimited, clearCooldown } from './core/cooldown.js';
 
 export { AgentError, asRateLimited, retryAfterMs, looksRateLimited, rateLimitKind } from './core/errors.js';
 export { ev } from './core/events.js';
@@ -383,8 +384,49 @@ export async function* run(agent: string | AgentAdapter, opts: RunOptions): Asyn
   if (o.quotaPolicy) return yield* runQuotaRouted(agent, o);
   const { fallback = [], fallbackOn = ['RATE_LIMITED'], ...base } = o;
   const attempts: any[] = [];
-  let cur: { agent: string | AgentAdapter; opts: RunOptions } = { agent, opts: base };
-  for (let i = 0; ; i++) {
+  const nameOf = (a: string | AgentAdapter) => (typeof a === 'string' ? a : a.name || 'agent');
+
+  /** Options for a fallback target: provider-specific settings of the primary do not travel. */
+  const fallbackOptions = (next: any): RunOptions => {
+    const { extraArgs, effort, session, model, dangerouslySkipPermissions, yolo, ...keep } = base;
+    const nextIsClaude = next.agent === 'claude' || next.agent === 'anthropic';
+    const nextIsCodex = next.agent === 'codex';
+    return {
+      ...keep,
+      ...(next.model ? { model: next.model } : {}),
+      ...(session ? { session: { mode: session.mode === 'ephemeral' ? 'ephemeral' : 'new' } } : {}),
+      ...(dangerouslySkipPermissions && nextIsClaude ? { dangerouslySkipPermissions: true } : {}),
+      ...(yolo && nextIsCodex ? { yolo: true } : {}),
+    };
+  };
+
+  // Skip agents that hit a limit recently. A session being continued stays on its own agent, and when
+  // every candidate is cooling down they are all tried as usual.
+  const chain = [{ agent, opts: base as RunOptions }, ...fallback.map((t: any) => ({ agent: t.agent, opts: fallbackOptions(t) }))];
+  const keyOf = (c: (typeof chain)[number]) => cooldownKey(nameOf(c.agent), c.opts.model, c.opts.env);
+  const skippable =
+    fallback.length > 0 && (fallbackOn as string[]).includes('RATE_LIMITED') && base.session?.mode !== 'continue' && base.session?.mode !== 'fork';
+  // Only agents called by name: two adapter objects can share a name and be different things.
+  const cooling = (c: (typeof chain)[number]) => typeof c.agent === 'string' && cooldownLeft(keyOf(c)) > 0;
+  const ready = (from: number) => {
+    if (!skippable) return from;
+    const k = chain.findIndex((c, idx) => idx >= from && !cooling(c));
+    return k < 0 ? from : k;
+  };
+  function* skip(from: number, to: number): Generator<AgentEvent> {
+    for (let k = from; k < to; k++) {
+      const c = chain[k];
+      const left = cooldownLeft(keyOf(c));
+      const message = `Skipped: it hit a rate limit recently (retrying in ${Math.ceil(left / 1000)}s)`;
+      attempts.push({ agent: nameOf(c.agent), ...(c.opts.model ? { model: c.opts.model } : {}), code: 'RATE_LIMITED', message, retryAfterMs: left });
+      yield ev.fallback(nameOf(c.agent), nameOf(chain[k + 1].agent), 'RATE_LIMITED', message);
+    }
+  }
+
+  let i = ready(0);
+  yield* skip(0, i);
+  let cur = chain[i];
+  for (; ; ) {
     let sideEffects = false;
     try {
       const it = attempt(cur.agent, cur.opts);
@@ -392,6 +434,7 @@ export async function* run(agent: string | AgentAdapter, opts: RunOptions): Asyn
         for (;;) {
           const x = await it.next();
           if (x.done) {
+            clearCooldown(keyOf(cur));
             return attempts.length
               ? {
                   ...x.value,
@@ -410,6 +453,7 @@ export async function* run(agent: string | AgentAdapter, opts: RunOptions): Asyn
         await (it as any).return?.();
       }
     } catch (e: any) {
+      if (e instanceof AgentError && e.code === 'RATE_LIMITED') markLimited(keyOf(cur), e.retryAfterMs, e.kind);
       const next = fallback[i] as any;
       const eligible = e instanceof AgentError && (fallbackOn as string[]).includes(e.code) && next && !base.signal?.aborted;
       if (!eligible) {
@@ -436,27 +480,11 @@ export async function* run(agent: string | AgentAdapter, opts: RunOptions): Asyn
         message: e.message,
         ...(e.retryAfterMs != null ? { retryAfterMs: e.retryAfterMs } : {}),
       });
-      yield ev.fallback(curAgentName, next.agent || next, e.code, e.message);
-      const { extraArgs, effort, session, model, ...keep } = base;
-      const { dangerouslySkipPermissions, yolo, ...fallbackKeep } = keep;
-      const nextIsClaude = next.agent === 'claude' || next.agent === 'anthropic';
-      const nextIsCodex = next.agent === 'codex';
-      void extraArgs;
-      void effort;
-      void session;
-      void model;
-      void dangerouslySkipPermissions;
-      void yolo;
-      cur = {
-        agent: next.agent,
-        opts: {
-          ...fallbackKeep,
-          ...(next.model ? { model: next.model } : {}),
-          ...(session?.mode === 'ephemeral' ? { session } : {}),
-          ...(base.dangerouslySkipPermissions && nextIsClaude ? { dangerouslySkipPermissions: true } : {}),
-          ...(base.yolo && nextIsCodex ? { yolo: true } : {}),
-        },
-      };
+      const to = ready(i + 1);
+      yield ev.fallback(curAgentName, nameOf(chain[i + 1].agent), e.code, e.message);
+      yield* skip(i + 1, to);
+      i = to;
+      cur = chain[i];
     }
   }
 }
@@ -554,7 +582,7 @@ async function* runQuotaRouted(agent: string | AgentAdapter, options: RunOptions
       ...(selection.model ? { model: selection.model } : {}),
       ...(extraArgs && selectedIndex === 0 ? { extraArgs } : {}),
       ...(effort && selectedIndex === 0 ? { effort } : {}),
-      ...(selectedIndex === 0 ? (session ? { session } : {}) : session?.mode === 'ephemeral' ? { session } : {}),
+      ...(session ? { session: selectedIndex === 0 ? session : { mode: session.mode === 'ephemeral' ? 'ephemeral' : 'new' } } : {}),
       ...(dangerouslySkipPermissions && isClaude ? { dangerouslySkipPermissions: true } : {}),
       ...(yolo && primaryName === 'codex' && selectedName.toLowerCase() === 'codex' ? { yolo: true } : {}),
     };

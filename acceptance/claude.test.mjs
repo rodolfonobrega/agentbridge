@@ -293,7 +293,7 @@ test('lock released after failure INSIDE the lock (spawn fails on bad cwd)', asy
 test('abort kills MCP-server child and Bash-tool child', async () => {
   const d = dir(); const pids = { mcp: path.join(d, 'mcp.pid'), bash: path.join(d, 'bash.pid') };
   const srv = path.join(d, 'srv.mjs'); const bg = path.join(d, 'bg.mjs');
-  writeFileSync(srv, `import fs from 'node:fs';fs.writeFileSync(${JSON.stringify(pids.mcp)},String(process.pid));` + MCP_SERVER.replace("import rl from 'node:readline';", "import rl from 'node:readline';"));
+  writeFileSync(srv, `import fs from 'node:fs';fs.writeFileSync(${JSON.stringify(pids.mcp)},String(process.pid));` + MCP_SERVER);
   writeFileSync(bg, `import fs from 'node:fs';fs.writeFileSync(${JSON.stringify(pids.bash)},String(process.pid));setInterval(()=>{},1000);`);
   const ac = new AbortController();
   const poll = setInterval(() => { if (existsSync(pids.mcp) && existsSync(pids.bash)) { clearInterval(poll); setTimeout(() => ac.abort(), 300); } }, 100);

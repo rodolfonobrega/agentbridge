@@ -29,6 +29,7 @@ import { QuotaWaitState, selectQuotaRoute } from '../quota/routing.js';
 import { QuotaPolicy, QuotaRouteCandidate, QuotaRouteSelection } from '../types/index.js';
 import { VERSION } from '../core/version.js';
 import { supportsProactiveQuota } from '../quota/proactive.js';
+import { cooldownKey, cooldownLeft, markLimited, clearCooldown } from '../core/cooldown.js';
 
 import { BUILTIN_AGENTS } from '../core/catalog.js';
 const agentList = (env: NodeJS.ProcessEnv = process.env) => [...BUILTIN_AGENTS, ...endpointNames(env)];
@@ -119,12 +120,31 @@ export const curDepth = (env: NodeJS.ProcessEnv = process.env): number => {
 
 const subdelegationAllowed = (env: NodeJS.ProcessEnv): boolean => env.AGENTBRIDGE_SUBDELEGATION !== 'false';
 
+// What differs per agent. The caller is another AI that only sees these schemas, so limits it would hit belong here.
+const ONE_SHOT = 'One-shot: session continue/fork, offline, disallowedTools and compaction are BAD_OPTION; effort is ignored.';
+const AGENT_NOTES: Record<string, string> = {
+  cursor: `${ONE_SHOT} No systemPrompt. Ephemeral chats are removed from disk afterwards (best effort: read warnings).`,
+  grok: `${ONE_SHOT} Ephemeral sessions are deleted afterwards.`,
+  gemini: `${ONE_SHOT} No systemPrompt. Ephemeral sessions are deleted afterwards.`,
+  devin: `${ONE_SHOT} No systemPrompt, no model choice. Every run STAYS in the Devin history, even ephemeral ones: avoid it for anything that must leave no trace.`,
+  acp: 'Session continue/fork and offline are BAD_OPTION; effort is ignored. An ephemeral run is BAD_OPTION if the ACP agent cannot delete sessions; pass session {"mode":"new"} only if keeping it in history is acceptable.',
+};
+// These reject systemPrompt, so bridge instructions travel in the prompt instead.
+const NO_SYSTEM_PROMPT = new Set(['cursor', 'gemini', 'devin']);
+
+function sessionNote(agent: string): string {
+  const base = 'Default: ephemeral (nothing to resume, no session id returned).';
+  if (AGENT_NOTES[agent]) return `${base} This agent cannot continue a session: send all the context in each prompt.`;
+  return `${base} Use {mode:"new"} when you will send a follow-up, then {mode:"continue", id} with the returned session id.`;
+}
+
 function askSchema(agent: string) {
+  const note = AGENT_NOTES[agent] ? ` ${AGENT_NOTES[agent]}` : '';
   return {
     name: `ask_${agent}`,
     description: isEndpoint(agent)
       ? `Send a prompt to the "${agent}" chat-model endpoint (HTTP, OpenAI/Anthropic-compatible; plain chat, no tools or file access) and return its answer, session id and token usage. Omit model to use the endpoint default. For work likely to take over 30 seconds, use dispatch_${agent} and wait_run.`
-    : `Delegate a prompt to the ${agent} coding agent (a separate process) and return its final answer, session id and token usage. For work likely to take over 30 seconds, use dispatch_${agent} and wait_run.`,
+    : `Delegate a prompt to the ${agent} coding agent (a separate process) and return its final answer, session id and token usage. For work likely to take over 30 seconds, use dispatch_${agent} and wait_run.${note}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -173,8 +193,7 @@ function askSchema(agent: string) {
         timeoutSeconds: { type: 'number', exclusiveMinimum: 0, description: 'Run lifetime in SECONDS, always (default 300). 2400 = 40 min.' },
         session: {
           type: 'object',
-          description:
-            'Default: ephemeral (isolated, nothing saved in the agent history, no session id returned). Use {mode:"new"} when you will send a follow-up, then {mode:"continue", id} with the returned session id.',
+          description: sessionNote(agent),
           properties: {
             mode: { type: 'string', enum: ['new', 'ephemeral', 'continue', 'fork'] },
             id: { type: 'string' },
@@ -201,7 +220,7 @@ function askSchema(agent: string) {
             ],
           },
           description:
-            'Agents to try, in order, if this one fails with fallbackOn (default RATE_LIMITED): "codex", "codex@15:model", "ollama:glm-5.3-flash:cloud", or {agent, model?, minRemainingPercent?}. Per-route quota thresholds require quotaPolicy. Each starts a new session with its own model; not used if this agent already ran tools with edit/full permissions.',
+            'Agents to try, in order, if this one fails with fallbackOn (default RATE_LIMITED): "codex", "codex@15:model", "ollama:glm-5.3-flash:cloud", or {agent, model?, minRemainingPercent?}. Per-route quota thresholds require quotaPolicy. Each starts a new session with its own model; not used if this agent already ran tools with edit/full permissions. With a fallback, an agent that was rate limited moments ago is skipped without being called (listed in fallback.attempts); to try it anyway, call it without fallback.',
         },
         fallbackOn: {
           type: 'array',
@@ -252,7 +271,7 @@ export function toolSchema(agent: string, kind = 'ask'): any {
   const s: any = askSchema(agent);
   if (kind === 'dispatch') {
     s.name = `dispatch_${agent}`;
-    s.description = `Start ${agent} asynchronously; returns a run id immediately. Use wait_run/check_run/cancel_run. For work likely to take over 30 seconds, dispatch and wait with wait_run.`;
+    s.description = `Start ${agent} asynchronously; returns a run id immediately. Use wait_run/check_run/cancel_run. For work likely to take over 30 seconds, dispatch and wait with wait_run.${AGENT_NOTES[agent] ? ` ${AGENT_NOTES[agent]}` : ''}`;
     s.inputSchema.properties.idempotencyKey = {
       type: 'string',
       description: 'Repeating a dispatch with the same key returns the existing run',
@@ -481,7 +500,8 @@ export function prepare(agent: string, args: any, env: NodeJS.ProcessEnv = proce
   const childAllowsSubdelegation = subdelegationAllowed(env) && args.subdelegation !== false;
   if (!childAllowsSubdelegation) {
     const instruction = 'Do this task yourself. Do not delegate, spawn subagents, or call any tool that starts another agent.';
-    opts.systemPrompt = [opts.systemPrompt, instruction].filter(Boolean).join('\n\n');
+    if (NO_SYSTEM_PROMPT.has(agent)) opts.prompt = `${instruction}\n\n${opts.prompt}`;
+    else opts.systemPrompt = [opts.systemPrompt, instruction].filter(Boolean).join('\n\n');
   }
   if (env.AGENTBRIDGE_CHILD_CWD) opts.cwd = env.AGENTBRIDGE_CHILD_CWD;
   let ts = DEFAULT_TIMEOUT_S;
@@ -556,8 +576,38 @@ async function execute(agent: string, args: any, ctx: any): Promise<any> {
   const perms = resolvePerms(base.permissions, env);
   if (base.quotaPolicy) return executeQuotaRouted(agent, base, chain, on, perms, ctx);
   const attempts: any[] = [];
-  let cur = { agent, args: base };
-  for (let i = 0; ; i++) {
+  // The bridge runs its own chain (one run() per agent), so it applies the cooldown memory itself.
+  const links: Array<{ agent: string; args: any }> = [{ agent, args: base }];
+  for (const next of chain) {
+    const { effort, session, model, yolo, dangerouslySkipPermissions, ...keep } = base;
+    links.push({
+      agent: next.agent,
+      args: {
+        ...keep,
+        ...(next.model ? { model: next.model } : {}),
+        ...(yolo && next.agent === 'codex' ? { yolo: true } : {}),
+        ...(dangerouslySkipPermissions && next.agent === 'claude' ? { dangerouslySkipPermissions: true } : {}),
+        ...(session ? { session: { mode: session.mode === 'ephemeral' ? 'ephemeral' : 'new' } } : {}),
+      },
+    });
+  }
+  const keyOf = (link: (typeof links)[number]) => cooldownKey(link.agent, link.args.model, undefined);
+  const skippable = chain.length > 0 && on.includes('RATE_LIMITED') && base.session?.mode !== 'continue' && base.session?.mode !== 'fork';
+  /** The first link from `from` that is not cooling down (`from` itself when all are), recording the skipped ones. */
+  const advance = (from: number) => {
+    const found = skippable ? links.findIndex((link, k) => k >= from && !cooldownLeft(keyOf(link))) : from;
+    const to = found < 0 ? from : found;
+    for (let k = from; k < to; k++) {
+      const left = cooldownLeft(keyOf(links[k]));
+      const message = `Skipped: it hit a rate limit recently (retrying in ${Math.ceil(left / 1000)}s)`;
+      attempts.push({ agent: links[k].agent, code: 'RATE_LIMITED', message, retryAfterMs: left });
+      ctx.onEvent?.(ev.fallback(links[k].agent, links[k + 1].agent, 'RATE_LIMITED', message));
+    }
+    return to;
+  };
+  let i = advance(0);
+  for (;;) {
+    const cur = links[i];
     let tools = 0;
     try {
       const st = await executeOne(cur.agent, cur.args, {
@@ -567,6 +617,7 @@ async function execute(agent: string, args: any, ctx: any): Promise<any> {
           ctx.onEvent?.(e);
         },
       });
+      clearCooldown(keyOf(cur));
       return attempts.length
         ? {
             ...st,
@@ -578,7 +629,8 @@ async function execute(agent: string, args: any, ctx: any): Promise<any> {
           }
         : st;
     } catch (e: any) {
-      const next = chain[i];
+      if (e?.code === 'RATE_LIMITED') markLimited(keyOf(cur), e.retryAfterMs, e.kind);
+      const next = links[i + 1];
       if (!(next && on.includes(e?.code) && !ctx.signal?.aborted)) throw e;
       if (tools && perms !== 'read-only' && perms !== 'plan') {
         throw Object.assign(e, {
@@ -592,18 +644,7 @@ async function execute(agent: string, args: any, ctx: any): Promise<any> {
         ...(e.retryAfterMs != null ? { retryAfterMs: e.retryAfterMs } : {}),
       });
       ctx.onEvent?.(ev.fallback(cur.agent, next.agent, e.code, e.message));
-      const { effort, session, model, yolo, ...keep } = base;
-      void effort;
-      void model;
-      cur = {
-        agent: next.agent,
-        args: {
-          ...keep,
-          ...(next.model ? { model: next.model } : {}),
-          ...(yolo && next.agent === 'codex' ? { yolo: true } : {}),
-          ...(session?.mode === 'ephemeral' ? { session } : {}),
-        },
-      };
+      i = advance(i + 1);
     }
   }
 }
@@ -684,7 +725,7 @@ async function executeQuotaRouted(
     void model;
     const routeArgs = route.id === 'c0'
       ? { ...base, ...(route.model ? { model: route.model } : {}) }
-      : { ...keep, ...(route.model ? { model: route.model } : {}), ...(session?.mode === 'ephemeral' ? { session } : {}) };
+      : { ...keep, ...(route.model ? { model: route.model } : {}), ...(session ? { session: { mode: session.mode === 'ephemeral' ? 'ephemeral' : 'new' } } : {}) };
     delete routeArgs.fallback;
     delete routeArgs.fallbackOn;
     // The bridge has already selected and gated this candidate. Keep the policy at this routing layer.
@@ -864,7 +905,7 @@ async function executeOne(agent: string, args: any, { env, onEvent, signal }: an
       permissions: perms,
       depth: childDepth,
       toolCalls: tools,
-      ...(passthroughAsked && warnings.length ? { warnings } : {}),
+      ...(warnings.length || r.warnings?.length ? { warnings: [...warnings, ...(r.warnings || [])] } : {}),
     };
   } finally {
     if (httpBridge) await httpBridge.close();
@@ -1064,6 +1105,7 @@ export async function callAny(name: string, args: any, ctx: any = {}): Promise<a
       const attestation = attest(r.result, env);
       content.push({ type: 'text', text: META + JSON.stringify(attestation) });
       out.attestation = attestation;
+      for (const w of r.result?.warnings || []) content.push({ type: 'text', text: `${META}WARNING: ${w}` });
     }
     return { content, structuredContent: out, ...(r.state === 'error' ? { isError: true } : {}) };
   }
@@ -1158,6 +1200,16 @@ const isJsonRpcObject = (v: any): v is Record<string, any> => !!v && typeof v ==
 const validJsonRpcId = (v: any): boolean => v === null || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 const invalidJsonRpcRequest = (id: any = null) => ({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request' } });
 
+/** What the calling agent should do next. It goes in the error text: that is what a model reliably reads. */
+function nextStep(tool: string, args: any, error: { code: string; detail?: Record<string, any> }): string {
+  const agent = /^(?:ask|dispatch)_(\w+)$/.exec(tool)?.[1];
+  if (!agent || error.code !== 'RATE_LIMITED') return '';
+  const ms = error.detail?.retryAfterMs;
+  const wait = ms ? ` for about ${Math.ceil(ms / 1000)}s` : ' for now';
+  if (args?.fallback?.length) return `\nNext: every agent in this chain is rate limited${wait}. Use an agent outside it, or wait.`;
+  return `\nNext: do not call ${agent} again${wait}. Repeat this call on another agent, and on every later call that may use ${agent} pass fallback:["<that agent>"] so it is skipped automatically while limited.`;
+}
+
 function makeHandler({ env, send }: { env: NodeJS.ProcessEnv; send: (m: any) => void }) {
   const inflight = new Map<any, AbortController>();
   attestKey(env);
@@ -1236,7 +1288,7 @@ function makeHandler({ env, send }: { env: NodeJS.ProcessEnv; send: (m: any) => 
           };
         } catch (e: any) {
           const error = structuredError(e, ac.signal);
-          return { jsonrpc: '2.0', id, result: errResult(`${error.code}: ${error.message}`, error) };
+          return { jsonrpc: '2.0', id, result: errResult(`${error.code}: ${error.message}${nextStep(name, params.arguments, error)}`, error) };
         } finally {
           transportSignal?.removeEventListener('abort', inheritTransportAbort);
           inflight.delete(id);

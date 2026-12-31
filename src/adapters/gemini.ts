@@ -1,7 +1,7 @@
 // Google Gemini CLI adapter.
 // Drives the installed `gemini` CLI using the local Google authentication.
 
-import { cliJsonLinesAdapter } from './cli-json-lines.js'
+import { cliJsonLinesAdapter, deleteWithCli } from './cli-json-lines.js'
 
 const MODELS = [
   'gemini-3.5-flash',
@@ -26,6 +26,10 @@ const adapter = cliJsonLinesAdapter({
     return args
   },
   unsupportedSystemPrompt: true,
+  // Gemini saves every run per project; --delete-session takes the id from the init event.
+  ephemeral: {
+    remove: (id, ctx) => deleteWithCli('gemini', ['--delete-session', id], ctx, /Deleted session/i),
+  },
   imagesMessage: 'Multimodal images are not supported via Gemini CLI arguments',
   textMatch: (j) => j.type === 'message' && j.role === 'assistant' && j.delta === true,
   textOf: (j) => typeof j.content === 'string' ? j.content : Array.isArray(j.content) ? j.content.filter((p: any) => p.type === 'text').map((p: any) => p.text || '').join('') : '',

@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { resolveBinary, runCollect } from '../core/spawn.js';
+import { agyEnv } from '../core/cli-env.js';
 import type { ProactiveQuotaHealth, QuotaQueryOptions } from './proactive.js';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -165,7 +166,7 @@ export async function queryAntigravityQuota(options: QuotaQueryOptions = {}): Pr
     return health(options, { error: 'Quota measurement unavailable in offline mode' });
   }
 
-  const env: NodeJS.ProcessEnv = { ...process.env, ...(options.env || {}) };
+  const env: NodeJS.ProcessEnv = agyEnv({ ...process.env, ...(options.env || {}) });
   const bin = executable(env);
   if (!bin) return health(options, { error: 'Antigravity CLI (agy) is not installed or could not be resolved' });
 

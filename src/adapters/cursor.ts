@@ -1,9 +1,32 @@
 // Cursor CLI adapter.
 // Drives the Cursor command line agent using existing local Cursor credentials.
 
+import { readdir, rm, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import path from 'node:path'
 import { cliJsonLinesAdapter } from './cli-json-lines.js'
 
 const MODELS = ['auto', 'gpt-6-luna', 'claude-opus-5-5-thinking-high-fast', 'grok-4.7']
+
+// cursor-agent has no delete command. A chat is <root>/chats/<folder hash>/<id>/ plus
+// <root>/projects/<folder>/agent-transcripts/<id>/; only directories named exactly <id> are removed.
+async function removeChat(id: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
+  const roots = new Set([env.CURSOR_CONFIG_DIR, env.CURSOR_DATA_DIR, path.join(home, '.cursor')].filter(Boolean) as string[])
+  let removed = 0
+  for (const root of roots) {
+    for (const [parent, leaf] of [['chats', ''], ['projects', 'agent-transcripts']]) {
+      const base = path.join(root, parent)
+      for (const entry of await readdir(base).catch(() => [] as string[])) {
+        const dir = path.join(base, entry, leaf, id)
+        if (!(await stat(dir).catch(() => null))?.isDirectory()) continue
+        await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+        removed++
+      }
+    }
+  }
+  if (!removed) throw new Error('its chat directory was not found under ~/.cursor, CURSOR_CONFIG_DIR or CURSOR_DATA_DIR')
+}
 
 const adapter = cliJsonLinesAdapter({
   name: 'cursor',
@@ -22,6 +45,7 @@ const adapter = cliJsonLinesAdapter({
     return args
   },
   unsupportedSystemPrompt: true,
+  ephemeral: { remove: (id, ctx) => removeChat(id, ctx.env) },
   textMatch: (j) => j.type === 'result',
   textOf: (j) => j.result || '',
   sessionOf: (j) => j.session_id,

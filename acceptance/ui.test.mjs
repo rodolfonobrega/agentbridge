@@ -114,7 +114,7 @@ test('hardening: read-only, loopback only, Host check against DNS rebinding, str
 test('front-end never writes data into the DOM as HTML (prompts and outputs are untrusted)', () => {
   const js = readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /\.innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(|new Function/);
-  assert.doesNotMatch(readFileSync(new URL('../src/ui/index.html', import.meta.url), 'utf8'), /<script>[\s\S]*?\S[\s\S]*?<\/script>|\son\w+=/, 'no inline scripts or handlers (CSP)');
+  assert.doesNotMatch(readFileSync(new URL('../src/ui/index.html', import.meta.url), 'utf8'), /<script>(?!\s*<\/script\b)|\son\w+=/i, 'no inline scripts or handlers (CSP)');
 });
 
 test('CLI `ab ui` serves the dashboard and stops on SIGTERM', async () => {

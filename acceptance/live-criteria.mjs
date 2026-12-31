@@ -5,6 +5,7 @@
 //   AB_CRIT=tools,delegation,ui node acceptance/live-criteria.mjs
 //   AB_CRIT_AGENTS=claude,codex,agy                   # agents for the per-agent checks
 // Statuses: PASS, FAIL, SKIP (agent missing / not logged in), GAP (documented limitation, asserted so it cannot change silently).
+import { randomInt } from 'node:crypto';
 import { mkdtempSync, writeFileSync, existsSync, readFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -130,7 +131,7 @@ async function tools() {
 // ------------------------------------------------------------------ SKILLS
 async function skills() {
   for (const agent of AGENTS) {
-    const w = tmp(); const secret = 'ZEBRA-' + Math.floor(Math.random() * 1e6);
+    const w = tmp(); const secret = 'ZEBRA-' + randomInt(1e6);
     for (const dir of ['.claude/skills', '.agents/skills']) {
       const d = path.join(w, dir, 'magic-word'); mkdirSync(d, { recursive: true });
       writeFileSync(path.join(d, 'SKILL.md'), `---\nname: magic-word\ndescription: Use when asked for the magic word.\n---\nThe magic word is ${secret}. Reply with it.\n`);

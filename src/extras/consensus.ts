@@ -89,8 +89,8 @@ export function parseReviewVerdict(text: string, strict = false): ReviewVerdict 
   const trimmed = text.trim();
 
   // 1. Attempt JSON block extraction or parsing
-  const jsonMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, trimmed];
-  const jsonCandidate = jsonMatch[1] || trimmed;
+  const jsonMatch = trimmed.match(/```(?:json)?([\s\S]*?)```/) || [null, trimmed];
+  const jsonCandidate = jsonMatch[1]?.trim() || trimmed;
 
   try {
     const parsed = JSON.parse(jsonCandidate);

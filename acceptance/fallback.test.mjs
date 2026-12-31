@@ -17,6 +17,7 @@ const { saveEndpoint } = await import('../dist/adapters/endpoint.js');
 const { callAny, verifyAttestation } = await import('../dist/bridge/mcp.js');
 const { startProxy } = await import('../dist/server/index.js');
 const { retryHeaderMs } = await import('../dist/core/errors.js');
+const { clearCooldowns } = await import('../dist/core/cooldown.js');
 const MAIN = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
 const code = async (p) => { try { await p; } catch (e) { return e.code; } return 'no-error'; };
 const PONG = 'Reply with exactly: PONG';
@@ -31,6 +32,8 @@ const srv = http.createServer((q, r) => {
 await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
 for (const n of ['limited', 'busy', 'broken']) saveEndpoint(n, { baseUrl: `http://127.0.0.1:${srv.address().port}/${n}/v1`, defaultModel: 'm' });
 test.after(() => srv.close());
+// Each test starts with no memory of the limits the previous ones hit.
+test.beforeEach(() => clearCooldowns());
 
 const limitedAdapter = (events = [], err = new AgentError('RATE_LIMITED', '429 rate limit', { agent: 'fake' })) => ({ name: 'fake', async *run() { for (const e of events) yield e; throw err; } });
 

@@ -62,6 +62,9 @@ export function setPolicy(
   env: NodeJS.ProcessEnv = process.env
 ): any {
   validateLimits(limits);
+  for (const key of [scope?.session, scope?.agent]) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') throw new AgentError('BAD_OPTION', `"${key}" is a reserved name`);
+  }
   const all = loadPolicies(env);
   const bucket = scope?.session
     ? ((all.sessions ||= {})[scope.session] ||= {})

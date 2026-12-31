@@ -103,7 +103,7 @@ export function validate(
 export function extractJson(text?: string | null): { ok: boolean; value: any } {
   const s = String(text ?? '').trim();
   const tries = [s];
-  for (const m of s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) tries.push(m[1].trim());
+  for (const m of s.matchAll(/```(?:json)?([\s\S]*?)```/gi)) tries.push(m[1].trim());
   for (let i = 0; i < s.length && tries.length < 8; i++) {
     const c = s[i];
     if (c !== '{' && c !== '[') continue;

@@ -36,7 +36,7 @@ try {
   const html = dom.stdout || '';
   rec(html.length > 500, 'the page rendered a non-empty DOM', `${html.length} chars`);
   rec(/claude/i.test(html), 'the run (agent "claude") is rendered');
-  rec(!/undefined|\[object |NaN/.test(html.replace(/<script[\s\S]*?<\/script>/g, '')), 'no "undefined"/"[object"/"NaN" leaked into the visible DOM');
+  rec(!/undefined|\[object |NaN/.test(html.split(/<script\b/i).map((part, i) => (i ? part.slice(part.toLowerCase().indexOf('</script') + 1) : part)).join('')), 'no "undefined"/"[object"/"NaN" leaked into the visible DOM');
   const sc = spawnSync(browser, [...base, `--screenshot=${shot}`, url], { encoding: 'utf8', timeout: 60000 });
   rec(existsSync(shot) && statSync(shot).size > 5000, 'a screenshot was captured', shot);
   console.log('SCREENSHOT ' + shot);

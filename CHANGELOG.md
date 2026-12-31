@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- On Windows, OpenCode 2.3+ no longer fails shell commands with `opencode-pty request timed out`: `OPENCODE_PTY_BIN` is pointed at a path that cannot exist, unless you set it.
+- A fallback from a `new`, `continue` or `fork` session now starts a new resumable session, so a `sessionId` comes back.
+- `mode: "plan"|"advisor"` and `subdelegation: false` no longer fail with `BAD_OPTION` on `cursor`, `gemini` and `devin`.
+- On Windows without Developer Mode, a sandbox copy of a folder containing a junction no longer fails with `EPERM`.
+- A hung `taskkill` can no longer freeze AgentBridge (10 s limit).
+- The `acp` adapter now follows Agent Client Protocol v1. Before, it used method names that no ACP agent implements.
+
+### Changed
+- The MCP tool descriptions and the `agentbridge-delegate` skill state what each agent cannot do (one-shot agents, ignored `effort`, `devin` keeping history); a `RATE_LIMITED` error tells the caller what to do next; adapter warnings are returned in `warnings`.
+- Fallback chains skip agents that hit a rate limit moments ago in the same process (`AGENTBRIDGE_COOLDOWN=0` to turn off).
+- `agy` and `grok` are run with auto-update off.
+- Ephemeral `acp` runs delete the session, and are refused when the agent cannot delete sessions.
+- New `AGENTBRIDGE_ACP_COMMAND` sets the command the `acp` adapter starts.
+- Ephemeral `cursor`, `gemini` and `grok` runs delete their session afterwards and return no session id. `devin` runs still stay in its history.
+
 ## [0.8.1] - 2026-12-08
 
 ### Changed

@@ -66,7 +66,7 @@ test('Cursor uses cursor-agent stream-json and maps assistant, tool, and session
   try {
     env.FAKE_HARNESS = 'cursor';
     const { default: adapter } = await import('../dist/adapters/cursor.js');
-    const { events, result } = await run(adapter, { prompt: 'do it', cwd: dir, env, permissions: 'full' });
+    const { events, result } = await run(adapter, { prompt: 'do it', cwd: dir, env, permissions: 'full', session: { mode: 'new' } });
     assert.deepEqual(JSON.parse(readFileSync(env.FAKE_ARGS, 'utf8')), ['--print', '--output-format', 'stream-json', '--force', '--workspace', dir, '--', 'do it']);
     assert.equal(result.text, 'hello cursor');
     assert.equal(result.sessionId, 'cur-1');
@@ -80,7 +80,7 @@ test('Gemini uses stream-json and decodes native JSONL event fields', async () =
   try {
     env.FAKE_HARNESS = 'gemini';
     const { default: adapter } = await import('../dist/adapters/gemini.js');
-    const { events, result } = await run(adapter, { prompt: 'do it', cwd: dir, env, permissions: 'full' });
+    const { events, result } = await run(adapter, { prompt: 'do it', cwd: dir, env, permissions: 'full', session: { mode: 'new' } });
     assert.deepEqual(JSON.parse(readFileSync(env.FAKE_ARGS, 'utf8')), ['--output-format', 'stream-json', '--yolo', '-p', 'do it']);
     assert.equal(result.text, 'hello gemini');
     assert.equal(result.sessionId, 'gem-1');
@@ -96,7 +96,7 @@ test('Gemini explicitly selects default approval for non-full runs', async () =>
   try {
     env.FAKE_HARNESS = 'gemini';
     const { default: adapter } = await import('../dist/adapters/gemini.js');
-    await run(adapter, { prompt: 'inspect only', cwd: dir, env, permissions: 'read-only' });
+    await run(adapter, { prompt: 'inspect only', cwd: dir, env, permissions: 'read-only', session: { mode: 'new' } });
     assert.deepEqual(JSON.parse(readFileSync(env.FAKE_ARGS, 'utf8')), ['--output-format', 'stream-json', '--approval-mode', 'default', '-p', '[READ-ONLY MODE: Do NOT edit files or run modifying commands]\n\ninspect only']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -106,7 +106,7 @@ test('Devin uses native print mode, text output, and explicit permission mode', 
   try {
     env.FAKE_HARNESS = 'devin';
     const { default: adapter } = await import('../dist/adapters/devin.js');
-    const { result } = await run(adapter, { prompt: 'do it', cwd: dir, env, permissions: 'full' });
+    const { result } = await run(adapter, { prompt: 'do it', cwd: dir, env, permissions: 'full', session: { mode: 'new' } });
     assert.deepEqual(JSON.parse(readFileSync(env.FAKE_ARGS, 'utf8')), ['--permission-mode', 'dangerous', '-p', '--', 'do it']);
     assert.equal(result.text, 'hello devin');
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -1,4 +1,5 @@
 // Antigravity CLI (`agy`) adapter.
+import { agyEnv } from '../core/cli-env.js';
 import {
   mkdtempSync,
   mkdirSync,
@@ -289,7 +290,7 @@ const adapter: AgentAdapter = {
     const bin = findBinary(env);
     if (!bin) return FALLBACK_MODELS;
     try {
-      const r = await runCollect(bin, ['models'], { timeoutMs: 30000, env: { ...env } });
+      const r = await runCollect(bin, ['models'], { timeoutMs: 30000, env: agyEnv(env) });
       const base = new Set<string>(),
         all: string[] = [];
       for (const line of r.stdout.split('\n')) {
@@ -327,7 +328,7 @@ const adapter: AgentAdapter = {
     if (o.jsonSchema != null && (typeof o.jsonSchema !== 'object' || Array.isArray(o.jsonSchema)))
       throw bad('jsonSchema must be a JSON Schema object');
 
-    const env = { ...process.env, ...(o.env || {}) };
+    const env = agyEnv({ ...process.env, ...(o.env || {}) });
     const bin = findBinary(env);
     if (!bin)
       throw new AgentError(
@@ -395,7 +396,7 @@ const adapter: AgentAdapter = {
         timeoutMs: o.timeoutMs,
         signal: o.signal,
         agent: NAME,
-        env: { ...(o.env || {}), USERPROFILE: hm.dir, HOME: hm.dir },
+        env: { AGY_CLI_DISABLE_AUTO_UPDATE: agyEnv(env).AGY_CLI_DISABLE_AUTO_UPDATE, ...(o.env || {}), USERPROFILE: hm.dir, HOME: hm.dir },
       });
 
       let init: any,
