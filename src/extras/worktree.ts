@@ -33,18 +33,6 @@ function copyPlan(src: string, dest: string, skip: string[]) {
   return { links, options: { recursive: true, dereference: false, verbatimSymlinks: true, filter } };
 }
 
-function copyTree(src: string, dest: string, skip: string[] = []): void {
-  const { links, options } = copyPlan(src, dest, skip);
-  cpSync(src, dest, options);
-  for (const [from, to] of links) makeLink(from, to);
-}
-
-async function copyTreeAsync(src: string, dest: string, skip: string[] = []): Promise<void> {
-  const { links, options } = copyPlan(src, dest, skip);
-  await fsp.cp(src, dest, options);
-  for (const [from, to] of links) makeLink(from, to);
-}
-
 const G = [
   '-c',
   'user.name=agentbridge',
@@ -325,7 +313,9 @@ export function createSandbox(cwd = process.cwd()): Sandbox {
           const dst = path.join(wt, relPath);
           try {
             mkdirSync(path.dirname(dst), { recursive: true });
-            copyTree(src, dst);
+            const { links, options } = copyPlan(src, dst, []);
+            cpSync(src, dst, options);
+            for (const [from, to] of links) makeLink(from, to);
             dirty = true;
           } catch (err: any) {
             throw new Error(`Failed to copy untracked path "${relPath}" into sandbox worktree: ${err.message}`);
@@ -361,7 +351,9 @@ export function createSandbox(cwd = process.cwd()): Sandbox {
   };
   try {
     mkdirSync(root);
-    copyTree(cwd, root, ['node_modules', '.git']);
+    const { links, options } = copyPlan(cwd, root, ['node_modules', '.git']);
+    cpSync(cwd, root, options);
+    for (const [from, to] of links) makeLink(from, to);
     normalizeSandboxLinks(root, cwd);
     git(root, ['init', '-q']);
     git(root, ['add', '-A']);
@@ -434,7 +426,9 @@ export async function createSandboxAsync(cwd = process.cwd()): Promise<Sandbox> 
             const dst = path.join(wt, relPath);
             try {
               await fsp.mkdir(path.dirname(dst), { recursive: true });
-              await copyTreeAsync(src, dst);
+              const { links, options } = copyPlan(src, dst, []);
+              await fsp.cp(src, dst, options);
+              for (const [from, to] of links) makeLink(from, to);
               dirty = true;
             } catch (err: any) {
               throw new Error(`Failed to copy untracked path "${relPath}" into sandbox worktree: ${err.message}`);
@@ -459,7 +453,9 @@ export async function createSandboxAsync(cwd = process.cwd()): Promise<Sandbox> 
     }
     const root = path.join(dir, 'copy');
     await fsp.mkdir(root);
-    await copyTreeAsync(cwd, root, ['node_modules', '.git']);
+    const { links, options } = copyPlan(cwd, root, ['node_modules', '.git']);
+    await fsp.cp(cwd, root, options);
+    for (const [from, to] of links) makeLink(from, to);
     await normalizeSandboxLinksAsync(root, cwd);
     await gitAsync(root, ['init', '-q']);
     await gitAsync(root, ['add', '-A']);

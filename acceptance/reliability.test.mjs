@@ -176,4 +176,3 @@ test('MCP: the RATE_LIMITED error says what to do next', async () => {
   assert.match(text, /do not call a again for about 600s/);
   assert.match(text, /fallback/);
 });
-
