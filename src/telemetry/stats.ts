@@ -65,6 +65,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): any {
 
 export function setContextWindow(agent: string, model: string, tokens: number, env: NodeJS.ProcessEnv = process.env): any {
   if (!Number.isFinite(tokens) || tokens <= 0) throw new TypeError('tokens must be a positive number');
+  if (agent === '__proto__' || agent === 'constructor' || agent === 'prototype') throw new TypeError(`"${agent}" is a reserved name`);
+  if (model === '__proto__') throw new TypeError('"__proto__" is a reserved name');
   const c = loadConfig(env);
   c.windows ||= {};
   (c.windows[agent] ||= {})[model || '*'] = tokens;

@@ -87,7 +87,12 @@ function cmdExe(file: string, args: string[]): { file: string; args: string[]; v
   for (const a of args) {
     if (unsafe.test(a)) throw bad('Argument containing a double quote, %, !, newline or NUL cannot be passed safely to a .cmd/.bat file');
   }
-  const q = (a: string) => '"' + String(a).replace(/(\\+)$/, '$1$1') + '"';
+  // Double the trailing backslashes so they do not escape the closing quote.
+  const q = (a: string) => {
+    let n = 0;
+    while (a[a.length - 1 - n] === '\\') n++;
+    return '"' + a + '\\'.repeat(n) + '"';
+  };
   const line = [q(file), ...args.map(q)].join(' ');
   return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', '"' + line + '"'], verbatim: true };
 }

@@ -30,7 +30,7 @@ test('fire: all four kinds deliver; command gets JSON on stdin + env', async () 
   const out = path.join(d, 'cmd.json');
   const r = await H.fire('finish', summary, { finish: [
     (s) => { cb = s; },
-    { command: N, args: ['-e', `let b='';process.stdin.on('data',c=>b+=c).on('end',()=>require('fs').writeFileSync(${JSON.stringify(out)},JSON.stringify({b:JSON.parse(b),ev:process.env.AB_EVENT,id:process.env.AB_RUN_ID})))`] },
+    { command: N, args: ['-e', `let b='';process.stdin.on('data',c=>b+=c).on('end',()=>require('fs').writeFileSync(process.argv[1],JSON.stringify({b:JSON.parse(b),ev:process.env.AB_EVENT,id:process.env.AB_RUN_ID})))`, out] },
     { file: path.join(d, 'drop') }, { http: srv.url } ] });
   srv.s.close();
   assert.deepEqual(r.map((x) => x.ok), [true, true, true, true], JSON.stringify(r));

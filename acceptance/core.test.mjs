@@ -29,7 +29,7 @@ test('stderr capture + non-zero exit', async () => {
 
 test('stdin write, args with spaces/quotes are passed verbatim', async () => {
   const r = await runCollect(N, ['-e', "process.stdin.on('data',d=>process.stdout.write(d.toString().toUpperCase()));process.stdin.on('end',()=>console.log('|'+process.argv[1]))", 'a "b" c&d'], { input: 'héllo\n' });
-  assert.equal(r.stdout, 'HÉLLO\n|a "b" c&d'.replace('\n', '\n'));
+  assert.equal(r.stdout, 'HÉLLO\n|a "b" c&d');
 });
 
 test('cwd and env are applied', async () => {

@@ -29,11 +29,18 @@ const busy = new Set<string>();
 
 export const endpointsFile = (env: NodeJS.ProcessEnv = process.env): string => path.join(home(env), 'endpoints.json');
 
+// A loop, not /\/+$/: that regex is quadratic on a long run of slashes followed by something else.
+const trimSlashes = (url: string): string => {
+  let end = url.length;
+  while (url[end - 1] === '/') end--;
+  return url.slice(0, end);
+};
+
 function ollamaBase(env: NodeJS.ProcessEnv): string {
   const h = env.OLLAMA_HOST;
   if (!h) return 'http://127.0.0.1:11434/v1';
   const u = /^https?:\/\//i.test(h) ? h : `http://${h}`;
-  return `${u.replace(/\/+$/, '')}/v1`;
+  return `${trimSlashes(u)}/v1`;
 }
 
 export interface EndpointConfig {
@@ -59,7 +66,7 @@ function normalize(name: string, c: any): EndpointConfig {
   return {
     name,
     type,
-    baseUrl: c.baseUrl.replace(/\/+$/, ''),
+    baseUrl: trimSlashes(c.baseUrl),
     apiKey: c.apiKey,
     apiKeyEnv: c.apiKeyEnv,
     headers: c.headers || {},
